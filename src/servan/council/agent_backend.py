@@ -1,7 +1,6 @@
 """Voting through a coding agent, for providers only the agent can reach."""
 from __future__ import annotations
 
-import json
 import tempfile
 from pathlib import Path
 
@@ -24,8 +23,6 @@ class AgentVoterBackend(VoterBackend):
     def vote(self, voter: ResolvedModel, agent: str, lane: str,
              proposal: str, objection_digest: str | None) -> Vote:
         messages = vote_messages(agent, lane, proposal, objection_digest)
-        messages[0]["content"] += ("\n\nReply with a single JSON object and nothing else. "
-                                   f"Schema:\n{json.dumps(Vote.model_json_schema())}")
         try:
             return self._parsed_vote(voter, messages, agent, lane)
         except (AgentError, CouncilError) as exc:
@@ -35,8 +32,7 @@ class AgentVoterBackend(VoterBackend):
 
     def _parsed_vote(self, voter: ResolvedModel, messages: Messages, agent: str,
                      lane: str) -> Vote:
-        reply = self._ask(voter, messages)
-        return parse_vote(reply[reply.find("{"):reply.rfind("}") + 1], voter, agent, lane)
+        return parse_vote(self._ask(voter, messages), voter, agent, lane)
 
     def revise(self, editor: ResolvedModel, proposal: str, blocking_digest: str) -> str:
         return self._ask(editor, revise_messages(proposal, blocking_digest))

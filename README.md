@@ -54,13 +54,29 @@ uv run python evals/run.py exercises --model alibaba/qwen3.8-flash --trials 2
 
 ## Example
 
+A shop needs reports about its customers. The strongest cloud models may write them, but no customer
+record may leave the house. `examples/customer-data` sets this up with four models and invented
+customers:
+
+| Role | Model | What it does here | Customer data |
+|---|---|---|---|
+| Architect | Claude Fable 5.2 | revises the spec until the council agrees | never |
+| Tester | Claude Opus 5.5 | votes on the spec, writes tests that fail | never |
+| Engineer | Claude Sonnet 5.5 | votes on the spec, writes the reports | never |
+| Data engineer | Qwen3.8 35B on your own server | writes the code that reads the customer export | yes |
+
+Who uses which model is one file, and who may see what is another:
+
 ```toml
-# .servan.toml
-profile = "mixed"
+# config/profiles.toml
+[profiles.mixed]
+architect     = "cloud/fable"
+tester        = "cloud/opus"
+engineer      = "cloud/sonnet"
+data-engineer = "house/qwen"
+orchestrator  = "cloud/sonnet"
 
-[run]
-check = "python -m pytest -q"
-
+# project/.servan.toml
 [data]
 confidential = ["data/*"]
 identifying = ["customer_id", "full_name", "email", "phone"]
@@ -70,37 +86,41 @@ confidential = true
 write = ["shop/customers.py"]
 ```
 
+`servan access` shows the result before any model is called:
+
 ```console
 $ servan access
 role               model                              zone      confidential files
-data-engineer      house/qwen3.8-flash                local     cleared
-engineer           anthropic/claude-opus-5-5          external  never sent
+architect          anthropic/claude-fable-5-2         external  never sent
+data-engineer      house/qwen3.8-35b                  local     cleared
+engineer           anthropic/claude-sonnet-5-5        external  never sent
+orchestrator       anthropic/claude-sonnet-5-5        external  never sent
 tester             anthropic/claude-opus-5-5          external  never sent
 1 confidential file(s) match ['data/*']
-
-$ servan run --file tasks/1-load-customers.md --file tasks/2-count-countries.md
-1-load-customers: done in 5 attempt(s); 4 test(s) that failed before pass now
-2-count-countries: done in 1 attempt(s); 2 test(s) that failed before pass now
 ```
 
-Any model can take any role, as long as cleared roles stay local. The output of `servan run` is from
-a test with other models. The data engineer was Gemma 4 E4B, a small model on a 6 GB graphics card.
-Three times it tried to copy values from the customer file into the code. servan refused, and the
-fifth attempt passed. DeepSeek did the second task without receiving the file.
+Give the data engineer a cloud model instead, and servan refuses to start.
 
-The example is in `examples/customer-data`, with invented customers. Enter your local model in its
-`config` folder and set `DEEPSEEK_API_KEY`, or give `engineer` and `tester` the model `cloud/opus` and
-set `ANTHROPIC_API_KEY`. Work on a copy, because servan commits to it:
+To run it, enter the address of your local server in `config/providers.toml` and set
+`ANTHROPIC_API_KEY`. Python needs `pytest`. Work on a copy, because servan commits to it:
 
 ```bash
 cp -r examples/customer-data /tmp/customer-data && cd /tmp/customer-data/project
 mkdir data && mv customers.sample.csv data/customers.csv
 git init -b work && git add -A && git commit -m "Start"
 export SERVAN_CONFIG_DIR=/tmp/customer-data/config
-servan access
-servan run --file tasks/1-load-customers.md --file tasks/2-count-countries.md
-cat .servan/logs/sent.jsonl
+
+servan council specs/customer-rows.md              # engineer and tester vote, the architect revises
+servan run --file tasks/1-load-customers.md        # the local model, with the customer data
+servan run --file tasks/2-count-countries.md       # Sonnet, without it
+servan run --file tasks/3-customers-per-year.md    # Opus writes the tests first, then Sonnet
+cat .servan/logs/sent.jsonl                        # which model got which files
 ```
+
+This line-up has been tested with canned answers in place of the models. The last run with real ones
+had Gemma 4 E4B, a small model on a 6 GB graphics card, as data engineer and DeepSeek in the cloud.
+Three times Gemma tried to copy values from the customer file into the code. servan refused, and the
+fifth attempt passed. DeepSeek did its task without receiving the file.
 
 ## How it works
 
@@ -167,7 +187,6 @@ flowchart TD
     judge -- "first failure" --> context
     judge -- passes --> commit["commit, wiki page,<br/>close the task"]
     judge -- "attempts used up" --> human["task blocked,<br/>best state on a branch"]
-    contested["contested spec"] --> council["council: independent votes,<br/>limited rounds"] --> human
 ```
 
 Every attempt is a single request, built from the repository and cut to the model's context size.
@@ -271,6 +290,7 @@ failure has its own exit code, so the commands work in CI.
 
 Planned next: labels for more than two levels of confidentiality, tasks in parallel, and a container
 for running the checks.
+
 ## Development
 
 ```bash
@@ -280,9 +300,9 @@ uv run ruff check
 uv run mypy
 ```
 
-The tests need git and nothing else: no network,
-model, `bd` or `opencode`. The confidentiality tests start a local and an external model server
-and compare every byte the external one receives with the confidential values.
+The tests need git and nothing else: no network, model, `bd` or `opencode`. The confidentiality tests
+start a local and an external model server and compare every byte the external one receives with the
+confidential values.
 
 The repository is set up for [Claude Code](https://claude.com/claude-code), with the working rules in
 [CLAUDE.md](CLAUDE.md).

@@ -1,14 +1,18 @@
 """Prompts shared by the voter backends."""
 from __future__ import annotations
 
+import json
+
+from .vote import Vote
+
 Messages = list[dict[str, str]]
 
 
 def vote_messages(agent: str, lane: str, proposal: str,
                   objection_digest: str | None) -> Messages:
     system = (f"You are the {agent} on a design council. Your lane is {lane}: raise "
-              "blocking objections only inside your lane. Answer with JSON matching the "
-              "Vote schema exactly.")
+              "blocking objections only inside your lane. Reply with a single JSON object and "
+              f"nothing else. Schema:\n{json.dumps(Vote.model_json_schema())}")
     user = f"Proposal:\n{proposal}"
     if objection_digest is not None:
         user += (f"\n\nAnonymized blocking objections from the previous round:\n"
