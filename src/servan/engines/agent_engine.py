@@ -26,6 +26,10 @@ class AgentEngine(Engine):
     def model_names(self) -> tuple[str, ...]:
         return (self._models[Role.ENGINEER].qualified_id,)
 
+    def review(self, assignment: Assignment, root: Path) -> EngineReport:
+        """A coding agent has read the task and run the check itself."""
+        return EngineReport(Usage())
+
     def work(self, assignment: Assignment, root: Path) -> EngineReport:
         prompt = _tester(assignment) if assignment.role is Role.TESTER else _engineer(assignment)
         try:

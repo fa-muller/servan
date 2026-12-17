@@ -34,4 +34,6 @@ class ChatModel(abc.ABC):
     name: str
 
     @abc.abstractmethod
-    def complete(self, messages: Sequence[Message], max_tokens: int) -> Completion: ...
+    def complete(self, messages: Sequence[Message], max_tokens: int,
+                 temperature: float | None = None) -> Completion:
+        """Without a temperature the server's default applies."""

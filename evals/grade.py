@@ -18,6 +18,7 @@ def main() -> None:
     shutil.copytree("/hidden", grade / "hidden")
     report = grade / "report.xml"
     subprocess.run([sys.executable, "-m", "pytest", "-q", "--import-mode=importlib",
+                    "--continue-on-collection-errors",
                     f"--junitxml={report}", "--rootdir", str(grade / "hidden"),
                     str(grade / "hidden")], cwd=grade, check=False, timeout=600,
                    env={"PYTHONPATH": str(grade / "project"),
@@ -25,7 +26,8 @@ def main() -> None:
     results: dict[str, bool] = {}
     for case in ET.parse(report).iter("testcase"):
         bad = any(case.find(tag) is not None for tag in ("failure", "error"))
-        results[f"{case.get('classname')}::{case.get('name')}"] = not bad
+        if case.get("classname"):  # a file that cannot be loaded is reported without one
+            results[f"{case.get('classname')}::{case.get('name')}"] = not bad
     Path("/out/grade.json").write_text(json.dumps(results, indent=1))
 
 

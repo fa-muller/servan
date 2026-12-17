@@ -77,6 +77,10 @@ class Workspace:
         self.git("add", "-A")
         return _split(self.git("diff", "--cached", "--name-only", "--no-renames", "-z", commit))
 
+    def keep(self, branch: str, commit: str) -> None:
+        """Leave unfinished work on a branch of its own."""
+        self.git("branch", "--force", branch, commit)
+
     def read(self, rel: str) -> str | None:
         return read_source(self.path / rel)
 

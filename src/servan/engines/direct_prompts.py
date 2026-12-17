@@ -30,6 +30,20 @@ the new lines
 No explanation, no analysis and no checking by hand. The tests run right after your answer, and
 you will see what they say."""
 
+DIAGNOSE = """\
+# Explain the failure
+
+Do not write code yet. Follow the input of the failing test through the present code, step by step,
+until you reach the line where the result goes wrong. Then say what has to change there, and why
+the last attempts did not help. At most ten sentences."""
+
+REVIEW = """\
+# Last check
+
+The tests pass, but they do not cover everything. Go through the task sentence by sentence and
+compare it with the code: limits, invalid input, exact messages, order, empty and unusual values.
+If everything is there, answer only with the word COMPLETE. Otherwise fix what is missing."""
+
 _ROLES = {
     Role.ENGINEER: "You are a careful programmer. You change a project so that its tests pass and "
                    "the task is fulfilled. Keep the names and signatures that exist. Write "

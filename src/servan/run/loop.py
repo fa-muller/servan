@@ -32,11 +32,13 @@ class TaskResult:
     usage: Usage
     proof: tuple[str, ...] = ()
     failure: str = ""
+    branch: str = ""
 
     @property
     def summary(self) -> str:
         if not self.passed:
-            return f"not done after {self.attempts} attempt(s)"
+            return (f"not done after {self.attempts} attempt(s)"
+                    + (f", best state on branch {self.branch}" if self.branch else ""))
         proof = (f"{len(self.proof)} test(s) that failed before pass now" if self.proof
                  else "no test failed before the work")
         return f"done in {self.attempts} attempt(s); {proof}"
@@ -93,25 +95,26 @@ class TaskLoop:
 
         for attempt in range(1, self._attempts + 1):
             assignment = Assignment(Role.ENGINEER, task, self._check, best.verdict, may_write, note,
-                                    tuple(workspace.changed_since(base.commit)))
+                                    tuple(workspace.changed_since(base.commit)), stuck)
             report = self._engine.work(assignment, workspace.path)
             usage += report.usage
             refused = self._enforce(workspace, assignment)
             all_refused |= set(refused)
-            if not workspace.changed_files():
-                note = report.problem or _refusal(refused) or "No file was changed."
-                _log.info("%s attempt %d: nothing to judge, %s", task.id, attempt, note)
-                continue
-            verdict = self._judge(workspace)
-            _log.info("%s attempt %d: %s", task.id, attempt, _describe(verdict))
-            if verdict.passed:
+            changed = bool(workspace.changed_files())
+            verdict = self._judge(workspace) if changed else best.verdict
+            _log.info("%s attempt %d: %s", task.id, attempt, _describe(verdict) if changed
+                      else f"nothing to judge, {report.problem}")
+            if verdict.passed and changed:
+                usage += self._review(workspace, replace(assignment, verdict=verdict))
                 self._recorder.record(workspace, task, base.commit, proof, attempt,
                                       self._engine.model_names, tuple(sorted(all_refused)))
                 workspace.amend_since(base.commit, f"[{task.id}] {task.title}")
                 return TaskResult(task, True, attempt, usage, proof)
             improved = best.verdict.worse_than(verdict)
             stuck = 0 if improved else stuck + 1
-            if verdict.worse_than(best.verdict):
+            if not changed:
+                note = report.problem or _refusal(refused) or "No file was changed."
+            elif verdict.worse_than(best.verdict):
                 workspace.reset(best.commit)
                 note = _undone(verdict, best.verdict)
             else:
@@ -123,8 +126,21 @@ class TaskLoop:
                 best, stuck = base, 0
                 note = ("Several attempts with the same approach failed, so the files are back in "
                         "their original state. Solve the task in a different way.")
-        return TaskResult(task, False, self._attempts, usage, (),
-                          note if not best.verdict.output else best.verdict.output)
+        branch = f"servan/{task.id}" if best.commit != base.commit else ""
+        if branch:
+            workspace.keep(branch, best.commit)
+        return TaskResult(task, False, self._attempts, usage, (), best.verdict.output or note,
+                          branch)
+
+    def _review(self, workspace: Workspace, assignment: Assignment) -> Usage:
+        """One look at the task once the check passes. Changes stay only if it still does."""
+        workspace.commit(f"[{assignment.task.id}] check passes")
+        good = workspace.head()
+        report = self._engine.review(assignment, workspace.path)
+        self._enforce(workspace, assignment)
+        if workspace.changed_files() and not self._judge(workspace).passed:
+            workspace.reset(good)
+        return report.usage
 
     def _write_tests(self, workspace: Workspace, task: Task, before: Verdict) -> Usage:
         """Commit tests that fail now. Without any, the task goes ahead unproven."""

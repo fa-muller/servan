@@ -34,6 +34,11 @@ class ScriptedEngine(Engine):
     def __init__(self, *turns):
         self._turns = list(turns)
         self.seen = []
+        self.on_review = None
+
+    def review(self, assignment, root):
+        self.reviewed = True
+        return EngineReport(Usage(), (self.on_review(root) or "") if self.on_review else "")
 
     def work(self, assignment, root):
         self.seen.append(assignment)
@@ -207,6 +212,8 @@ def test_a_missing_model_ends_the_run_and_frees_the_task(git):
         default_attempts = 3
         model_names = ()
 
+        def review(self, assignment, root): ...
+
         def work(self, assignment, root):
             raise LlmError("cannot reach the server")
 
@@ -269,6 +276,31 @@ def test_an_attempt_that_breaks_more_is_undone(calc):
     third = engine.seen[2]
     assert third.verdict.passing == 1 and [f.test for f in third.verdict.failures] == ["test_half"]
     assert "undone: only 0 tests passed with it, 1 pass without it" in third.note
+
+
+def test_best_unfinished_state_is_kept_on_a_branch(calc):
+    engine = ScriptedEngine(write("calc.py", ONLY_DOUBLE), unavailable)
+    (result,) = run(calc, engine, attempts=2, check=PYTEST)
+    assert "best state on branch servan/t-1" in result.summary
+    assert calc("show", "servan/t-1:calc.py") == ONLY_DOUBLE.strip()
+    assert (calc.root / "calc.py").read_text() == NEITHER
+    assert [a.stuck for a in engine.seen] == [0, 0]
+
+
+def test_unchanged_files_count_as_being_stuck(calc):
+    engine = ScriptedEngine(unavailable, unavailable, write("calc.py", BOTH))
+    run(calc, engine, check=PYTEST)
+    assert [a.stuck for a in engine.seen] == [0, 1, 2]
+
+
+@pytest.mark.parametrize(("content", "kept"), [(BOTH + "# reviewed\n", True), (NEITHER, False)])
+def test_review_may_improve_but_not_break(calc, content, kept):
+    engine = ScriptedEngine(write("calc.py", BOTH))
+    engine.on_review = write("calc.py", content)
+    (result,) = run(calc, engine, check=PYTEST)
+    assert result.passed
+    assert (calc.root / "calc.py").read_text() == (content if kept else BOTH)
+    assert calc("log", "-1", "--format=%s").startswith("[t-1]")
 
 
 def test_a_dead_end_is_abandoned(calc):
