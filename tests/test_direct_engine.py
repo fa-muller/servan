@@ -103,7 +103,8 @@ def test_unusable_answers_change_nothing_and_say_why(project, reply, reason):
 
 def test_one_bad_file_rejects_the_whole_answer(project):
     report, _ = work(project, answer("bowling.py", DONE) + answer("extra.py", "def (\n"))
-    assert "extra.py was not saved" in report.problem and (project / "bowling.py").read_text() == GAME
+    assert "extra.py was not saved" in report.problem
+    assert (project / "bowling.py").read_text() == GAME
 
 
 def test_server_hiccup_is_retried_once(project):
