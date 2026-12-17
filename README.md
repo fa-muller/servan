@@ -104,6 +104,55 @@ cat .servan/logs/sent.jsonl
 
 ## How it works
 
+### Architecture
+
+servan stands between the agents and everything else. It decides what a model sees, checks what it
+changes, and logs both.
+
+```mermaid
+flowchart TD
+    subgraph house [Your network]
+        config["Configuration<br/>models, zones, entitlements,<br/>confidential files"] --> policy{{"Access policy<br/>who may see and write what"}}
+        policy --> loop(["servan run"])
+        beads[("Task queue")] <-- "task with a role,<br/>done or blocked" --> loop
+        loop <-- "reads files, runs tests,<br/>commits" --> repo[("Repository")]
+        loop -- "every request<br/>and refusal" --> logs[("Audit logs")]
+        loop <-- "any file the<br/>role may read" --> local["Local models"]
+    end
+    loop <-- "no confidential<br/>file or value" --> cloud["Cloud models"]
+```
+
+### Agents and handovers
+
+Agents never talk to each other. Each one leaves a file, a task or a commit, and the next one starts
+from that in a fresh session. Solid arrows are work handed on, dotted ones are read for context.
+
+```mermaid
+flowchart TD
+    you(["You"]) -- "interview" --> product["Product"]
+    surveyor["Surveyor"] -- "analysis of existing code" --> product
+    designer["Designer"] -- "design spec" --> product
+    designer -- "design spec" --> architect
+    product -- "vision, roadmap, features" --> architect["Architect"]
+    architect -- "contested spec" --> council{{"Council"}}
+    council -- "objections" --> architect
+    council -- "open question" --> you
+    architect -- "small tasks with criteria" --> queue[("Task queue")]
+    queue -- "next task" --> orchestrator["Orchestrator<br/>starts servan run"]
+    orchestrator --> tester["Tester"]
+    tester -- "failing tests" --> engineer["Engineer or<br/>data engineer"]
+    engineer -- "commit, after the check passes" --> reviewer["Reviewer"]
+    engineer -- "blocked task with test output" --> orchestrator
+    reviewer -- "must-fix items" --> queue
+    engineer -- "closed task" --> librarian["Librarian"]
+    librarian --> wiki[("Wiki")]
+    wiki -.-> product
+    wiki -.-> architect
+    wiki -.-> reviewer
+```
+
+### One task
+
 ```mermaid
 flowchart TD
     task["task with a role"] --> red{"does its check<br/>fail already?"}
@@ -129,6 +178,8 @@ for code again.
 For models that work well on their own, `engine = "opencode"` hands each attempt to
 [OpenCode](https://opencode.ai) instead. An agent with a shell cannot be kept from reading a file,
 so servan refuses to combine it with confidential data.
+
+### The council
 
 For decisions that are expensive to reverse, `servan council` puts a spec to a vote: several
 roles judge it independently, each may block only in its own field, and after a fixed number of rounds
