@@ -207,6 +207,10 @@ For decisions that are expensive to reverse, `servan council` puts a spec to a v
 roles judge it independently, each may block only in its own field, and after a fixed number of rounds
 the open question goes to you.
 
+Every member gets the spec with confidential values masked, cleared or not, because the minutes go
+into the wiki. Each request is in `sent.jsonl`. A confidential spec is refused, and so are members
+that run in OpenCode when the project has confidential files.
+
 ```mermaid
 sequenceDiagram
     actor human as You
@@ -285,10 +289,10 @@ failure has its own exit code, so the commands work in CI.
   for models you do not trust.
 - Masking works on text files. Values inside PDFs, images, spreadsheets or databases are not
   known to servan. The files themselves are still withheld.
-- A name that appears in a confidential file and is also an ordinary word of the project is not
-  masked.
-- The rules hold for `servan run`. An interactive OpenCode session in the same folder is not bound by
-  them.
+- Words in the project's other files count as public and are not masked, so a customer's name in a
+  committed file can reach a cloud model. The spec a council votes on is the one exception.
+- The rules hold for `servan run` and `servan council`. `servan canary` and an interactive OpenCode
+  session in the same folder are not bound by them.
 - `run` works on one task at a time.
 
 Planned next: labels for more than two levels of confidentiality, tasks in parallel, and a container

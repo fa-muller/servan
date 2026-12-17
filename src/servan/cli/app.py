@@ -25,6 +25,7 @@ from ..council import (
     AgentVoterBackend,
     CouncilEngine,
     DispatchVoterBackend,
+    GovernedVoterBackend,
     MinutesWriter,
     OllamaVoterBackend,
     OpenAICompatibleVoterBackend,
@@ -360,12 +361,17 @@ def council(ctx: typer.Context, spec: pathlib.Path, project: Project = HERE) -> 
     if not project_config.council.enabled:
         raise ConfigError("the council is disabled in .servan.toml ([council].enabled = false)")
     team = TeamResolver(config).resolve(project_config)
-    if AccessPolicy(project_config, team).is_confidential(spec.as_posix()):
+    policy = AccessPolicy(project_config, team)
+    rel = _within(project, _existing(spec))
+    if policy.is_confidential(rel):
         raise ConfigError(f"{spec} is confidential, and council voters are not cleared for it")
     boss = "boss" if "boss" in team else "orchestrator"
-    backend = _council_backend(config.council, team, boss)
+    data = ConfidentialData(project, policy, SubprocessRunner(), unvetted=rel)
+    backend = GovernedVoterBackend(_council_backend(config.council, team, boss, policy),
+                                   data.redactor, AuditLog(project, SystemClock()),
+                                   meeting=f"council:{spec.stem}", spec=rel, boss=boss)
     minutes = CouncilEngine(backend, config.council, team).run(
-        topic=spec.stem, proposal=_existing(spec).read_text(encoding="utf-8"))
+        topic=spec.stem, proposal=spec.read_text(encoding="utf-8"))
     path = MinutesWriter(SystemClock()).write(project, minutes)
     typer.echo(f"{minutes.outcome}: {len(minutes.rounds)} round(s); minutes at {path}")
     if minutes.outcome == "escalated":
@@ -374,15 +380,22 @@ def council(ctx: typer.Context, spec: pathlib.Path, project: Project = HERE) -> 
         raise typer.Exit(EXIT_ESCALATED)
 
 
-def _council_backend(settings: CouncilSettings, team: Team, boss: str) -> VoterBackend:
+def _within(project: pathlib.Path, path: pathlib.Path) -> str:
+    """The path as the project's rules name it, or as given when it lies elsewhere."""
+    full, root = path.resolve(), project.resolve()
+    return (full.relative_to(root) if full.is_relative_to(root) else path).as_posix()
+
+
+def _council_backend(settings: CouncilSettings, team: Team, boss: str,
+                     policy: AccessPolicy) -> VoterBackend:
     models = [team[role] for role in (*settings.voters, "architect", boss) if role in team]
-    return DispatchVoterBackend({model.provider_name: _voter_backend(model.provider)
+    return DispatchVoterBackend({model.provider_name: _voter_backend(model.provider, policy)
                                  for model in models})
 
 
-def _voter_backend(provider: ProviderConfig) -> VoterBackend:
+def _voter_backend(provider: ProviderConfig, policy: AccessPolicy) -> VoterBackend:
     if provider.kind is ProviderKind.BUILTIN or provider.base_url is None:
-        return AgentVoterBackend(OpenCodeAgent(SubprocessRunner()))
+        return AgentVoterBackend(OpenCodeAgent(SubprocessRunner()), policy)
     if urllib.parse.urlparse(provider.base_url).port == OLLAMA_PORT:
         return OllamaVoterBackend(provider.base_url.removesuffix("/v1"))
     return OpenAICompatibleVoterBackend(provider)
