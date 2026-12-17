@@ -172,8 +172,34 @@ Every finished task adds a line with its attempts, tokens and cost to `.servan/l
 
 A spec marked as contested goes to a vote with `servan council SPEC.md`.
 
-1. Every voter judges the proposal alone. Providers are asked in parallel, voters on the same
-   provider one after another, because a local server can hold few models in memory.
+```mermaid
+sequenceDiagram
+    actor human as You
+    participant servan
+    participant voters as Voters<br/>engineer, tester, reviewer, librarian
+    participant architect as Architect
+    participant boss as Boss
+    human->>servan: servan council SPEC.md
+    loop up to max_cycles rounds
+        servan->>voters: proposal, from round 2 with anonymous objections
+        Note over voters: each votes alone and<br/>may block only in its own lane
+        voters-->>servan: verdict, objections with evidence, best counterargument
+        alt nothing blocks
+            servan-->>human: consensus, minutes in wiki/meetings/
+        else a blocking objection, rounds left
+            servan->>architect: proposal and blocking objections
+            architect-->>servan: revised proposal
+        end
+    end
+    opt still blocked after the last round
+        servan->>boss: unresolved objections
+        boss-->>servan: the one question to decide
+        servan-->>human: question, minutes with all objections, exit code 4
+    end
+```
+
+1. Every voter judges the proposal alone. They are asked at the same time, except for models on a
+   local server, which take turns because it can hold few of them in memory.
 2. Each voter has a lane: the engineer judges feasibility, the tester testability, the reviewer
    correctness and security, the librarian consistency with the wiki. Only a `must` objection
    inside the voter's own lane blocks.

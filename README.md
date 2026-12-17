@@ -94,7 +94,8 @@ so servan refuses to combine it with confidential data.
 
 For decisions that are expensive to reverse, `servan council` puts a spec to a vote: several
 roles judge it independently, each may block only in its own field, and after a fixed number of rounds
-the open question goes to you.
+the open question goes to you. The [meeting protocol](docs/architecture.md#the-council) is drawn as a
+sequence diagram.
 
 ## Install
 

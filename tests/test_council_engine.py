@@ -1,5 +1,6 @@
 """The council loop with a scripted backend."""
 import threading
+import time
 
 import pytest
 
@@ -37,10 +38,10 @@ class _FakeBackend(VoterBackend):
 ROLES = ("engineer", "tester", "reviewer", "librarian", "architect")
 
 
-def _team(roles=ROLES, provider_of=lambda role: "p"):
-    provider = ProviderConfig(kind="openai-compatible", base_url="http://x")
+def _team(roles=ROLES, zone="external"):
+    provider = ProviderConfig(kind="openai-compatible", base_url="http://x", zone=zone)
     return {role: ResolvedModel.from_spec(
-        role, ModelSpec(provider=provider_of(role), id=role), provider) for role in roles}
+        role, ModelSpec(provider="p", id=role), provider) for role in roles}
 
 
 def test_consensus_first_round():
@@ -73,19 +74,32 @@ def test_council_without_voters_is_rejected():
 
 
 class _MeetingBackend(_FakeBackend):
-    """Each vote waits until a voter from every provider has started."""
+    """Each vote waits until all voters have started."""
 
-    def __init__(self, providers):
+    def __init__(self, voters):
         super().__init__(0)
-        self._barrier = threading.Barrier(providers, timeout=5)
+        self._barrier = threading.Barrier(voters, timeout=5)
 
     def vote(self, voter, agent, lane, proposal, objection_digest):
         self._barrier.wait()
         return super().vote(voter, agent, lane, proposal, objection_digest)
 
 
-def test_providers_vote_in_parallel_and_minutes_keep_the_order():
+def test_voters_at_external_providers_vote_at_once_and_minutes_keep_the_order():
     settings = CouncilSettings(voters=("engineer", "tester", "reviewer"))
-    team = _team(provider_of=lambda role: role)
-    minutes = CouncilEngine(_MeetingBackend(3), settings, team).run("t", "proposal")
+    minutes = CouncilEngine(_MeetingBackend(3), settings, _team()).run("t", "proposal")
     assert [vote.agent for vote in minutes.rounds[0].votes] == ["engineer", "tester", "reviewer"]
+
+
+def test_voters_at_a_local_server_take_turns():
+    class OneAtATime(_FakeBackend):
+        busy = threading.Lock()
+
+        def vote(self, *args):
+            assert self.busy.acquire(blocking=False)
+            time.sleep(0.02)
+            self.busy.release()
+            return super().vote(*args)
+
+    minutes = CouncilEngine(OneAtATime(0), CouncilSettings(), _team(zone="local")).run("t", "p")
+    assert len(minutes.rounds[0].votes) == 4

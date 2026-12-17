@@ -7,7 +7,7 @@ status: current
 
 # Status
 
-_generated 2026-12-17 15:21 UTC from `bd`, do not edit_
+_generated 2026-12-17 17:15 UTC from `bd`, do not edit_
 
 ## Backlog (p4)
 
@@ -17,8 +17,7 @@ _generated 2026-12-17 15:21 UTC from `bd`, do not edit_
 ## Ready
 
 ```
-servan-eit  p0  open  Measure the direct engine on hosted small models
-servan-1ak  p1  open  Evals: servan against plain OpenCode and pi
+servan-b1q  p1  open  Measure servan on the backlog suite
 ```
 
 ## In flight
@@ -29,6 +28,8 @@ servan-1ak  p1  open  Evals: servan against plain OpenCode and pi
 ## Recently closed
 
 ```
+servan-eit  p0  closed  Measure the direct engine on hosted small models
+servan-1ak  p1  closed  Evals: servan against plain OpenCode and pi
 servan-wbs  p0  closed  Confidential data stays with cleared local roles
 servan-a0y  p1  closed  Keep the best state between attempts
 servan-v46  p1  closed  A record for every finished task
@@ -47,6 +48,4 @@ servan-zuf  p1  closed  servan cost bills cached tokens twice and skips reasonin
 servan-2uy  p2  closed  One error hierarchy, one version, thinner CLI
 servan-rbd  p2  closed  Generated files depend on the platform encoding
 servan-6gz  p2  closed  status is slow and lists the wrong closed tasks
-servan-06l  p2  closed  survey crashes on deleted files and broken manifests
-servan-2dy  p1  closed  servan new leaves the status hook disabled
 ```
