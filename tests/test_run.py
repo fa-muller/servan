@@ -35,6 +35,11 @@ class ScriptedEngine(Engine):
         self._turns = list(turns)
         self.seen = []
         self.on_review = None
+        self.on_doubt = nothing
+
+    def reconsider(self, assignment, root):
+        self.seen.append(assignment)
+        return EngineReport(Usage(), self.on_doubt(root) or "")
 
     def review(self, assignment, root):
         self.reviewed = True
@@ -214,6 +219,8 @@ def test_a_missing_model_ends_the_run_and_frees_the_task(git):
 
         def review(self, assignment, root): ...
 
+        def reconsider(self, assignment, root): ...
+
         def work(self, assignment, root):
             raise LlmError("cannot reach the server")
 
@@ -348,3 +355,49 @@ def test_finished_task_is_documented_in_the_same_commit(calc):
     assert "t-1.md" in (calc.root / "wiki/tasks/index.md").read_text()
     assert "wiki/tasks/t-1.md" in calc("show", "--name-only", "--format=")
     assert LintEngine().run(calc.root) == []
+
+
+WRONG_TEST = TWO_TESTS.replace("half(4) == 2", "half(4) == 3")
+
+
+@pytest.fixture
+def untested(git):
+    (git.root / ".gitignore").write_text("__pycache__/\n")
+    (git.root / "conftest.py").write_text("")
+    (git.root / "calc.py").write_text(NEITHER)
+    (git.root / "tests/test_nothing.py").write_text("def test_nothing(): pass\n")
+    git("add", "-A")
+    git("commit", "-m", "no tests for calc")
+    return git
+
+
+def test_tester_may_correct_its_own_wrong_test(untested):
+    engine = ScriptedEngine(write("tests/test_calc.py", WRONG_TEST), *[write("calc.py", BOTH)] * 3)
+    engine.on_doubt = write("tests/test_calc.py", TWO_TESTS)
+    (untested.root / "wiki").mkdir()
+    (untested.root / "wiki/log.md").write_text("---\ntype: overview\n---\n")
+    untested("add", "-A")
+    untested("commit", "-m", "wiki")
+    (result,) = run(untested, engine, check=PYTEST)
+    assert result.passed
+    assert "half(4) == 2" in (untested.root / "tests/test_calc.py").read_text()
+    assert "## Revised tests" in (untested.root / "wiki/tasks/t-1.md").read_text()
+    assert untested("log", "--format=%s", "-3").splitlines()[1].startswith("[t-1] Tests corrected")
+
+
+def test_reconsidering_cannot_touch_code_or_lose_tests(untested):
+    gutted = write("tests/test_calc.py", "def test_x(): pass\n")
+    for doubt in (write("calc.py", "x = 1\n"), gutted):
+        engine = ScriptedEngine(write("tests/test_calc.py", WRONG_TEST),
+                                *[write("calc.py", BOTH)] * 3)
+        engine.on_doubt = doubt
+        (result,) = run(untested, engine, attempts=3, check=PYTEST)
+        assert not result.passed
+
+
+def test_given_tests_are_never_up_for_debate(calc):
+    (calc.root / "tests/test_calc.py").write_text(WRONG_TEST)
+    calc("commit", "-am", "the user's test")
+    engine = ScriptedEngine(*[write("calc.py", BOTH)] * 4)
+    (result,) = run(calc, engine, attempts=4, check=PYTEST)
+    assert not result.passed and all(a.role is Role.ENGINEER for a in engine.seen)

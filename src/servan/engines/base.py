@@ -49,5 +49,9 @@ class Engine(abc.ABC):
         """The check passes. Change what the task asks for and the work still lacks, if anything."""
 
     @abc.abstractmethod
+    def reconsider(self, assignment: Assignment, root: Path) -> EngineReport:
+        """The tester's own test keeps failing. Correct it if the task does not support it."""
+
+    @abc.abstractmethod
     def work(self, assignment: Assignment, root: Path) -> EngineReport:
         """Change files under `root`. Whether that was any good is decided elsewhere."""

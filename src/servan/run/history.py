@@ -6,7 +6,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict
 
 from ..abstractions import Clock
-from .loop import TaskResult
+from .result import TaskResult
 
 
 class RunRecord(BaseModel):

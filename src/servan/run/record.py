@@ -16,7 +16,8 @@ INDEX = "wiki/tasks/index.md"
 class TaskRecorder(abc.ABC):
     @abc.abstractmethod
     def record(self, workspace: Workspace, task: Task, since: str, proof: tuple[str, ...],
-               attempts: int, models: tuple[str, ...], refused: tuple[str, ...]) -> None:
+               attempts: int, models: tuple[str, ...], refused: tuple[str, ...],
+               revised: tuple[str, ...]) -> None:
         """Add documentation to the worktree. It is committed together with the change."""
 
 
@@ -27,7 +28,8 @@ class WikiRecorder(TaskRecorder):
         self._clock = clock
 
     def record(self, workspace: Workspace, task: Task, since: str, proof: tuple[str, ...],
-               attempts: int, models: tuple[str, ...], refused: tuple[str, ...]) -> None:
+               attempts: int, models: tuple[str, ...], refused: tuple[str, ...],
+               revised: tuple[str, ...]) -> None:
         if not (workspace.path / "wiki").is_dir():
             return
         date = f"{self._clock.now():%Y-%m-%d}"
@@ -41,6 +43,10 @@ class WikiRecorder(TaskRecorder):
         lines += (["These failed before the work and pass now:", "",
                    *(f"- `{test}`" for test in proof)] if proof
                   else ["No test failed before the work, so only the existing checks back it."])
+        if revised:
+            lines += ["", "## Revised tests", "", "The tester wrote these for the task and "
+                      "corrected or dropped them after several failed attempts. Look at them "
+                      "first:", "", *(f"- `{test}`" for test in revised)]
         if refused:
             lines += ["", "## Refused", "", "servan undid writes to files the role may not change:",
                       "", *(f"- `{rel}`" for rel in refused)]

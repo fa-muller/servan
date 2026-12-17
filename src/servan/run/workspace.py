@@ -93,6 +93,9 @@ class Workspace:
     def write(self, rel: str, text: str) -> None:
         write_text(self.path / rel, text)
 
+    def delete(self, rel: str) -> None:
+        (self.path / rel).unlink(missing_ok=True)
+
     def land(self) -> None:
         self._git_root("merge", "--ff-only", self.head())
 

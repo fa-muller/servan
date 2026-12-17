@@ -41,6 +41,21 @@ def definitions(rel: str, text: str) -> frozenset[str]:
     return frozenset(names)
 
 
+def changed_definitions(old: str, new: str) -> frozenset[str]:
+    """Names of functions, methods and classes' members in `old` whose code is gone or different."""
+    after = _bodies(new)
+    return frozenset(name for name, body in _bodies(old).items() if after.get(name) != body)
+
+
+def _bodies(text: str) -> dict[str, str]:
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return {}
+    return {node.name: ast.dump(node) for node in ast.walk(tree)
+            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)}
+
+
 _DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
 
 

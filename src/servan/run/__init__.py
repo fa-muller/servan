@@ -1,6 +1,7 @@
 from .history import RunHistory
-from .loop import TaskLoop, TaskResult
+from .loop import TaskLoop
 from .record import TaskRecorder, WikiRecorder
+from .result import TaskResult
 from .service import RunService, find_task, ready_tasks
 from .workspace import Workspace
 

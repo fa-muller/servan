@@ -18,6 +18,7 @@ from .base import Assignment, Engine, EngineReport
 from .direct_prompts import (
     ANSWER_FORMAT,
     DIAGNOSE,
+    RECONSIDER,
     REVIEW,
     failure_text,
     files_text,
@@ -60,7 +61,13 @@ class DirectEngine(Engine):
         return self._save(completion, usage + completion.usage, pack, assignment, root)
 
     def review(self, assignment: Assignment, root: Path) -> EngineReport:
-        completion, pack = self._ask(assignment, root, f"{REVIEW}\n\n{ANSWER_FORMAT}")
+        return self._change_if_needed(assignment, root, REVIEW)
+
+    def reconsider(self, assignment: Assignment, root: Path) -> EngineReport:
+        return self._change_if_needed(assignment, root, RECONSIDER)
+
+    def _change_if_needed(self, assignment: Assignment, root: Path, request: str) -> EngineReport:
+        completion, pack = self._ask(assignment, root, f"{request}\n\n{ANSWER_FORMAT}")
         if "FILE:" not in completion.text and "EDIT:" not in completion.text:
             return EngineReport(completion.usage)
         return self._save(completion, completion.usage, pack, assignment, root)
