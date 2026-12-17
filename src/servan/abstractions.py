@@ -1,9 +1,4 @@
-"""Shared seams. Every external dependency of a service is a protocol like these,
-injected through the constructor; concrete adapters live in `infrastructure`
-or next to their service. Tests substitute doubles; the composition root
-(`cli`) wires the real graph. Service-specific seams live package-locally
-(`ledger.TaskLedger`, `observability.SessionSource`, …).
-"""
+"""Protocols shared across packages. Package-specific ones live beside their service."""
 from __future__ import annotations
 
 from datetime import datetime
@@ -12,8 +7,9 @@ from typing import Protocol
 
 
 class ProcessRunner(Protocol):
-    """Wrapper over subprocess so services never touch `subprocess` directly."""
-    def run(self, *argv: str, cwd: Path | None = None) -> str: ...
+    def run(self, *argv: str, cwd: Path | None = None) -> str:
+        """Return stdout; raise ProcessError on a non-zero exit."""
+        ...
 
 
 class Clock(Protocol):

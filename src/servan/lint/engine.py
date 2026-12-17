@@ -1,6 +1,4 @@
-"""LintEngine — loads wiki/spec pages, runs rules, aggregates findings.
-Pure core: files-in -> findings-out; rules never touch the filesystem.
-"""
+"""Loads the wiki and spec pages and runs every rule over them."""
 from __future__ import annotations
 
 import pathlib
@@ -49,7 +47,7 @@ class LintEngine:
 
 
 def _split_frontmatter(text: str) -> tuple[Frontmatter | None, str]:
-    """(Frontmatter, body); frontmatter is None when absent, invalid YAML, or schema-invalid."""
+    """The frontmatter is None when it is absent or invalid."""
     lines = text.splitlines()
     if not lines or lines[0].strip() != "---":
         return None, text

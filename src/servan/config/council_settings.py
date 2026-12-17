@@ -1,4 +1,4 @@
-"""CouncilSettings — policy layer (profiles.toml [council])."""
+"""`[council]` in profiles.toml."""
 from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field

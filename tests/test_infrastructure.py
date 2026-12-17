@@ -1,6 +1,4 @@
-"""SubprocessRunner — the single choke point for external commands (e2e-found:
-Windows npm shims are .cmd, unfindable by CreateProcess without which-resolution;
-a missing exe must be a fail-loud ProcessError, not a raw FileNotFoundError)."""
+"""Running external commands."""
 import sys
 
 import pytest

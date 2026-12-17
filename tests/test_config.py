@@ -1,18 +1,17 @@
 import pytest
 
-from servan.config import ConfigError, ConfigLoader
+from servan.config import ConfigError, ConfigLoader, ProjectConfig
+from servan.team import TeamResolver
 
 
 def test_load_merge(cfg_dir):
     cfg = ConfigLoader().load_global()
     assert set(cfg.models) == {"local/coder", "local/small", "api/sonnet"}
     assert cfg.council.max_cycles == 2
-    assert cfg.warden.soft == 0.70  # defaults kick in without a [warden] table
+    assert cfg.warden.soft == 0.70
 
 
 def test_unknown_profile(cfg_dir, project):
-    from servan.config import ProjectConfig
-    from servan.team import TeamResolver
     cfg = ConfigLoader().load_global()
     with pytest.raises(ConfigError, match="unknown profile"):
         TeamResolver(cfg).resolve(ProjectConfig(profile="nope"))

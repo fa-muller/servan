@@ -1,4 +1,4 @@
-"""LintRule ABC. One rule per file under rules/; the engine runs them in registry order."""
+"""What a lint rule is. Rules live one per file in `rules/`."""
 from __future__ import annotations
 
 import abc
@@ -13,4 +13,4 @@ class LintRule(abc.ABC):
 
     @abc.abstractmethod
     def check(self, pages: Sequence[WikiPage]) -> list[Finding]:
-        """Pure function of the page set — no filesystem access inside rules."""
+        """Judge the loaded pages; rules never read the filesystem themselves."""

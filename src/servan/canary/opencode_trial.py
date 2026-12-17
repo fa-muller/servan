@@ -1,9 +1,8 @@
-"""OpenCodeTrial — BeadTrial via the OpenCode CLI (external, like bd).
+"""Runs a golden bead through the OpenCode CLI.
 
-Golden bead format: markdown task text; optional YAML frontmatter with a `check:`
-shell command (default: `uv run pytest -q`). NOTE: the `opencode run --model` flag
-shape is best-effort against current OpenCode — verify against the installed CLI
-(same class of risk as the bd JSON shapes; see Decisions log)."""
+A golden bead is a markdown task. Optional YAML frontmatter names the shell command that
+decides whether the task succeeded: `check: npm test`.
+"""
 from __future__ import annotations
 
 from pathlib import Path
@@ -11,12 +10,14 @@ from pathlib import Path
 import yaml
 
 from ..abstractions import ProcessRunner
-from ..config.errors import ConfigError
-from ..errors import ProcessError
+from ..errors import ConfigError, MissingToolError, ProcessError
+from ..logging_setup import get_logger
 from ..team.resolved_model import ResolvedModel
 from .trial import BeadTrial
 
-_DEFAULT_CHECK = "uv run pytest -q"
+_log = get_logger("canary.trial")
+
+DEFAULT_CHECK = "uv run pytest -q"
 
 
 class OpenCodeTrial(BeadTrial):
@@ -24,26 +25,31 @@ class OpenCodeTrial(BeadTrial):
         self._runner = runner
 
     def trial(self, worktree: Path, bead: Path, model: ResolvedModel) -> bool:
-        instructions, check = _parse_bead(bead)
+        instructions, check = parse_bead(bead)
         try:
             self._runner.run("opencode", "run", "--model", model.qualified_id,
                              instructions, cwd=worktree)
             self._runner.run("sh", "-c", check, cwd=worktree)
-        except ProcessError:
+        except MissingToolError:
+            raise
+        except ProcessError as exc:
+            _log.info("%s failed %s: %s", model.alias, bead.name, exc)
             return False
         return True
 
 
-def _parse_bead(bead: Path) -> tuple[str, str]:
-    """(task text, check command); frontmatter `check:` overrides the default."""
+def parse_bead(bead: Path) -> tuple[str, str]:
+    """The task text and its check command."""
     text = bead.read_text(encoding="utf-8")
-    lines = text.splitlines()
-    if not lines or lines[0].strip() != "---":
-        return text.strip(), _DEFAULT_CHECK
-    for index in range(1, len(lines)):
-        if lines[index].strip() == "---":
-            data = yaml.safe_load("\n".join(lines[1:index])) or {}
-            if not isinstance(data, dict):
-                raise ConfigError(f"{bead}: frontmatter must be a mapping")
-            return "\n".join(lines[index + 1:]).strip(), str(data.get("check", _DEFAULT_CHECK))
-    raise ConfigError(f"{bead}: unterminated frontmatter")
+    if not text.startswith("---\n"):
+        return text.strip(), DEFAULT_CHECK
+    frontmatter, separator, body = text[4:].partition("\n---\n")
+    if not separator:
+        raise ConfigError(f"{bead}: unterminated frontmatter")
+    try:
+        data = yaml.safe_load(frontmatter)
+    except yaml.YAMLError as exc:
+        raise ConfigError(f"{bead}: invalid frontmatter: {exc}") from exc
+    if not isinstance(data, dict):
+        raise ConfigError(f"{bead}: frontmatter must be a mapping")
+    return body.strip(), str(data.get("check", DEFAULT_CHECK))

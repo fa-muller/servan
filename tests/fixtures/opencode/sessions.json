@@ -3,8 +3,8 @@
     "id": "ses_022ac3477ffelKpvTxFIwJCLRq",
     "slug": "eager-eagle",
     "projectID": "global",
-    "directory": "C:\\Users\\dev\\app",
-    "path": "Users/dev/app",
+    "directory": "/home/dev/demo",
+    "path": "home/dev/demo",
     "summary": {
       "additions": 0,
       "deletions": 0,
@@ -54,8 +54,8 @@
     "id": "ses_022ad65e1ffeS5EAK6eJqWenXi",
     "slug": "glowing-tiger",
     "projectID": "global",
-    "directory": "C:\\Users\\dev\\app",
-    "path": "Users/dev/app",
+    "directory": "/home/dev/demo",
+    "path": "home/dev/demo",
     "summary": {
       "additions": 0,
       "deletions": 0,

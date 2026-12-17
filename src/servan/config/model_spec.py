@@ -1,4 +1,4 @@
-"""ModelSpec — inventory layer entry (models.toml): alias -> provider/id (+ context size)."""
+"""One entry of models.toml."""
 from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field

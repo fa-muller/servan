@@ -1,4 +1,4 @@
-"""MeetingMinutes — the persistent, dissent-preserving record written to wiki/meetings/."""
+"""The record of a council session."""
 from __future__ import annotations
 
 from typing import Literal
@@ -21,5 +21,5 @@ class MeetingMinutes(BaseModel):
 
     topic: str
     rounds: tuple[RoundRecord, ...]
-    outcome: Literal["consensus", "escalated", "human"]
-    unresolved: tuple[str, ...] = ()  # preserved dissent / the boss's open question
+    outcome: Literal["consensus", "escalated"]
+    unresolved: tuple[str, ...] = ()
