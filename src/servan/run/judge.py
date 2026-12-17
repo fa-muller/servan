@@ -8,6 +8,9 @@ from ..governance import AuditLog, Redactor
 from ..tasks import Verdict, read_failure
 from .workspace import Workspace
 
+# Python decides by size and second whether a file has changed. servan edits faster than that, and a
+# check would then run the previous version.
+NO_BYTECODE = "export PYTHONDONTWRITEBYTECODE=1"
 NOT_ENTITLED = "the role may not write there"
 CONFIDENTIAL = ("they contain values from confidential files that "
                 "identify people; write code that works without naming them")
@@ -28,7 +31,7 @@ class Judge:
         """All checks have to pass. The first one that fails is reported."""
         try:
             for check in self._checks:
-                self._runner.run("sh", "-c", check, cwd=self._workspace.path,
+                self._runner.run("sh", "-c", f"{NO_BYTECODE}; {check}", cwd=self._workspace.path,
                                  timeout=self._timeout)
         except MissingToolError:
             raise
