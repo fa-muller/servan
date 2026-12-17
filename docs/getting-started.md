@@ -60,8 +60,45 @@ servan run --file task.md
 
 servan writes a failing test, lets the model work until it passes, and commits both. Your checkout
 is only touched at the end, by a fast-forward. Who may see what is the topic of
-[configuration](configuration.md#a-project), and
-[examples/customer-data](../examples/customer-data/README.md) shows it at work.
+[configuration](configuration.md#a-project), and the next section shows it at work.
+
+## Keep customer data in the house
+
+In `examples/customer-data`, a cloud model and a local model work on the same project. Only the local
+one may see the customer export. All people in it are invented.
+
+| Role | Model | May read `data/` | May write |
+|---|---|---|---|
+| `data-engineer` | a local model | yes | `shop/customers.py` |
+| `engineer`, `tester` | DeepSeek | no | everything else in `shop/` and `tests/` |
+
+You need a model on a machine you control, served with an OpenAI-compatible API. Put its address and
+name into `config/providers.toml` and `config/models.toml` of the example, which expects
+`qwen3.8-flash` on port 8080. Then set `DEEPSEEK_API_KEY`.
+
+Copy the example out of this repository, because servan commits to it:
+
+```bash
+cp -r examples/customer-data /tmp/customer-data && cd /tmp/customer-data/project
+mkdir data && mv customers.sample.csv data/customers.csv
+git init -b work && git add -A && git commit -m "Start"
+export SERVAN_CONFIG_DIR=/tmp/customer-data/config
+
+servan access                       # who may see what
+servan access data/customers.csv
+servan run --file tasks/1-load-customers.md --file tasks/2-count-countries.md
+```
+
+The first task belongs to the data engineer, the second to the engineer. Afterwards the logs have
+the evidence:
+
+```bash
+cat .servan/logs/sent.jsonl       # each request with its files, model and location
+cat .servan/logs/refused.jsonl    # exists if a model tried something it may not do
+```
+
+To see a rule hold, give the data engineer the cloud model in `config/profiles.toml` and run
+`servan access`. servan refuses to start.
 
 ## Start a new project
 

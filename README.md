@@ -6,15 +6,20 @@ customer data.
 
 In Swiss folklore, a *servan* is a house spirit that keeps the household running.
 
-## Why
+## Why this exists
 
-Teams want to use strong cloud models and still keep personal data in the house. With an agent that
-has a shell, that rule is a sentence in a prompt. The agent can open any file, and a failing test
-prints the customer it stumbled over straight into the next request.
+Agentic engineering has a data governance problem. A coding agent opens files, runs commands and
+sends whatever comes back to its model. If that model is in the cloud, so is the customer record that
+a failing test just printed. A prompt can ask the agent to stay away from it, but nothing stops the
+agent.
 
-servan takes a different route. The model gets no tools. servan decides what goes into each
-request, runs the tests itself, and checks every change before it lands. So it can enforce rules
-that a prompt can only ask for:
+Running everything on local models would solve this, at the price of giving up the stronger ones.
+servan splits the work: whatever touches confidential files is restricted to local LLMs, and the
+rest may go to the cloud.
+
+The models get no tools of their own. servan reads the files, runs the tests and writes the changes
+for them, and it decides each time which model may see the result. That way it can enforce rules a
+prompt can only ask for:
 
 | Rule | How servan enforces it |
 |---|---|
@@ -25,6 +30,28 @@ that a prompt can only ask for:
 | Each role writes only where it may | Anything else is undone; existing tests and the rules themselves are always off limits |
 | An agent cannot declare itself done | A test has to fail before the work and pass after it |
 | You can prove it | `sent.jsonl` lists each request with its files, model and location, `refused.jsonl` each refused write |
+
+## Performance compared to OpenCode
+
+The rules cost little. With the same model, servan passed 97% of the hidden tests and OpenCode 99%, at
+about the same price. servan's model read 31 times fewer tokens to get there.
+
+| | Hidden tests passed | Exercises solved completely | Tokens read per run | Tokens written per run | List price, 24 runs |
+|---|---|---|---|---|---|
+| servan | 97% | 19 of 24 | **2,100** | 9,700 | $0.12 |
+| OpenCode | 99% | 22 of 24 | 67,200 | 3,400 | $0.11 |
+
+Both worked on 12 Python exercises from the
+[polyglot benchmark](https://github.com/Aider-AI/polyglot-benchmark), drawn at random, twice each, with
+`qwen3.8-flash`. They saw every second test and were graded with all of them.
+
+servan reads so little because there is no agent loop that sends its history again with every step.
+It writes more because each attempt sends complete files. OpenCode solved three runs more. With 24
+runs each that can be chance, but servan is not the better programmer. Its advantage is that it
+keeps confidential data in the house and can show what each model has seen.
+
+The exercises contain no confidential data, so the numbers describe the loop and not the masking.
+[Evaluation](docs/evaluation.md) has the method, the intervals and what has not been measured yet.
 
 ## Example
 
@@ -61,8 +88,8 @@ The output of `servan run` is from a test with Gemma 4 E4B, a small model on a 6
 data engineer. Three times it tried to copy values from the customer file into the code. servan
 refused, and the fifth attempt passed. DeepSeek did the second task without receiving the file.
 
-The complete example with invented customers is in
-[examples/customer-data](examples/customer-data/README.md).
+[Getting started](docs/getting-started.md#keep-customer-data-in-the-house) explains how to run this
+example, which comes with invented customers.
 
 ## How it works
 
@@ -131,26 +158,6 @@ repository.
 
 Tasks come from markdown files or from [Beads](https://github.com/gastownhall/beads). Each kind of
 failure has its own [exit code](docs/architecture.md#exit-codes), so the commands work in CI.
-
-## Evaluation
-
-Do the rules cost quality? Both tools worked on 12 Python exercises from the
-[polyglot benchmark](https://github.com/Aider-AI/polyglot-benchmark), drawn at random, twice each, with
-`qwen3.8-flash`. They saw every second test and were graded with all of them.
-
-| | Solved | Hidden tests passed | Tokens read per run | Tokens written per run | List price, 24 runs |
-|---|---|---|---|---|---|
-| servan | 19 of 24 | 97% | 2,100 | 9,700 | $0.12 |
-| OpenCode | 22 of 24 | 99% | 67,200 | 3,400 | $0.11 |
-
-servan solved slightly fewer, and the difference could be chance: the 95% interval for solved tasks
-runs from 25 points fewer to equal. Four of its five misses failed the same two exercises, by one
-hidden test or by five. Its model read about 30 times less, since there is no agent loop, and wrote
-more, since every attempt sends complete files.
-
-So servan is not the better programmer. Choose it when a project has data that must stay in the house,
-or when you need evidence of what a model has seen. [The method](evals/README.md) and the raw data
-are in `evals/`.
 
 ## Design decisions
 
