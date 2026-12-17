@@ -20,6 +20,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import typer
+from providers import HOSTED, load_keys
 
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".cache"
@@ -29,19 +30,7 @@ EXERCISES = "https://github.com/Aider-AI/polyglot-benchmark"
 EXERCISES_COMMIT = "7e0611e77b54e2dea774cdc0aa00cf9f7ed6144f"
 ARMS = ("opencode", "opencode-split", "servan", "pi")
 MINUTES = {"backlog": 90, "exercises": 25}
-KEYS = ("ANTHROPIC_API_KEY", "DASHSCOPE_API_KEY", "DEEPSEEK_API_KEY",
-        "OPENAI_API_KEY", "OPENROUTER_API_KEY",
-        "OPENCODE_API_KEY")
 INFRA_RETRIES = 2
-
-
-def load_keys() -> None:
-    """Keys from .env in the repository root. They win over the shell."""
-    path = ROOT.parent / ".env"
-    for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else []:
-        name, separator, value = line.partition("=")
-        if separator and value.strip() and not line.startswith("#"):
-            os.environ[name.strip()] = value.strip().strip("\"'")
 
 
 def build_image() -> None:
@@ -130,8 +119,10 @@ def trial(suite: str, name: str, task: Path, arm: str, model: str, number: int) 
         shutil.rmtree(out, ignore_errors=True)
         out.mkdir(parents=True)
         container = f"servan-eval-{suite}-{arm}-{name}-{number}"
-        keys = [arg for key in KEYS if os.environ.get(key) for arg in ("-e", key)]
-        finished = docker(*keys, "-e", "SERVAN_RUN", "-e", "MODEL_URL", "-e", "MODEL_CTX",
+        hosted = HOSTED.get(model.partition("/")[0])
+        access = (["-e", hosted.key, "-e", f"MODEL_URL={hosted.base_url}",
+                   "-e", f"MODEL_KEY={hosted.key}"] if hosted else ["-e", "MODEL_URL"])
+        finished = docker(*access, "-e", "SERVAN_RUN", "-e", "MODEL_CTX",
                           "-v", f"{task / 'seen'}:/task:ro",
                           "-v", f"{out}:/out", "-v", f"{ROOT / 'arm.py'}:/arm.py:ro",
                           IMAGE, "python", "/arm.py", arm, model,
@@ -170,6 +161,9 @@ def main() -> None:
     arms = args.arms.split(",")
     if "pi" in arms and args.model.startswith("opencode/") and args.model.endswith("-free"):
         parser.error("OpenCode offers its free models to OpenCode only; pi needs a provider key")
+    hosted = HOSTED.get(args.model.partition("/")[0])
+    if hosted and not os.environ.get(hosted.key):
+        parser.error(f"{hosted.key} is not set; fill it in .env")
     if not args.no_build:
         build_image()
     tasks = prepare(args.suite)
