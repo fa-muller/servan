@@ -17,11 +17,9 @@ TASK, WORK, OUT = Path("/task"), Path("/work"), Path("/out")
 CONFIG = Path.home() / ".config/servan"
 
 
-# A model server on the host, for example llama.cpp: the same endpoint for every arm.
+# The endpoint is the same for every arm: a server on the host or the maker's own API.
 BASE_URL, CTX = os.environ.get("MODEL_URL"), int(os.environ.get("MODEL_CTX") or 32768)
-# OpenCode and pi know these providers. servan calls them itself and needs the address.
-HOSTED = {"openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
-          "deepseek": ("https://api.deepseek.com/v1", "DEEPSEEK_API_KEY")}
+KEY_NAME = os.environ.get("MODEL_KEY", "")
 
 
 def sh(*argv: str, stdin: str = "", ok: bool = True) -> subprocess.CompletedProcess[str]:
@@ -90,12 +88,13 @@ def register_local_model(model: str) -> None:
     opencode_config.parent.mkdir(parents=True, exist_ok=True)
     opencode_config.write_text(json.dumps({"provider": {provider: {
         "npm": "@ai-sdk/openai-compatible", "name": provider,
-        "options": {"baseURL": BASE_URL, "apiKey": "none"},
+        "options": {"baseURL": BASE_URL, "apiKey": os.environ.get(KEY_NAME, "none")},
         "models": {name: {"name": name, "limit": {"context": CTX, "output": output}}}}}}))
     pi_config = Path.home() / ".pi/agent/models.json"
     pi_config.parent.mkdir(parents=True, exist_ok=True)
     pi_config.write_text(json.dumps({"providers": {provider: {
-        "baseUrl": BASE_URL, "api": "openai-completions", "apiKey": "none",
+        "baseUrl": BASE_URL, "api": "openai-completions",
+        "apiKey": os.environ.get(KEY_NAME, "none"),
         "compat": {"supportsDeveloperRole": False, "supportsReasoningEffort": False},
         "models": [{"id": name, "contextWindow": CTX, "maxTokens": output}]}}}))
 
@@ -103,12 +102,10 @@ def register_local_model(model: str) -> None:
 def servan(tasks: list[str], check: str, model: str) -> tuple[bool, Usage, str]:
     provider, _, name = model.partition("/")
     CONFIG.mkdir(parents=True, exist_ok=True)
-    direct = BASE_URL is not None or provider in HOSTED
-    url, key = HOSTED.get(provider, (BASE_URL, ""))
-    secret = f'api_key_env = "{key}"' if key else 'api_key = "none"'
-    kind = (f'kind = "openai-compatible"\nbase_url = "{url}"\n{secret}'
-            if direct else 'kind = "builtin"')
-    ctx = f", ctx = {CTX}" if direct else ""
+    secret = f'api_key_env = "{KEY_NAME}"' if KEY_NAME else 'api_key = "none"'
+    kind = (f'kind = "openai-compatible"\nbase_url = "{BASE_URL}"\n{secret}'
+            if BASE_URL else 'kind = "builtin"')
+    ctx = f", ctx = {CTX}" if BASE_URL else ""
     (CONFIG / "providers.toml").write_text(f"schema = 1\n[providers.{provider}]\n{kind}\n")
     (CONFIG / "models.toml").write_text(
         f'schema = 1\n[models]\n"m" = {{ provider = "{provider}", id = "{name}"{ctx} }}\n')
@@ -117,7 +114,7 @@ def servan(tasks: list[str], check: str, model: str) -> tuple[bool, Usage, str]:
     sh("servan", "init", "--no-bd")
     (WORK / ".servan.toml").write_text(
         f'profile = "eval"\n[run]\ncheck = "{check}"\n'
-        f'engine = "{"direct" if direct else "opencode"}"\n{os.environ.get("SERVAN_RUN", "")}\n')
+        f'engine = "{"direct" if BASE_URL else "opencode"}"\n{os.environ.get("SERVAN_RUN", "")}\n')
     sh("servan", "sync")
     sh("git", "add", "-A")
     sh("git", "commit", "--no-verify", "-m", "servan")
