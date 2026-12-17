@@ -192,7 +192,7 @@ uv run ruff check
 uv run mypy
 ```
 
-CI runs the same checks on Linux, Windows and macOS. The tests need git and nothing else: no network,
+CI runs the same checks on Linux; development happens on Windows. The tests need git and nothing else: no network,
 model, `bd` or `opencode`. The confidentiality tests start a local and an external model server
 and compare every byte the external one receives with the confidential values.
 
