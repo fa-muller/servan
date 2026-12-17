@@ -1,5 +1,4 @@
-"""DispatchVoterBackend — routes each call to the backend of the model's provider.
-Council roles may mix providers (local voters, API boss); composition root builds the map."""
+"""Sends each call to the backend of the model's provider, so a council can mix them."""
 from __future__ import annotations
 
 from ..team.resolved_model import ResolvedModel

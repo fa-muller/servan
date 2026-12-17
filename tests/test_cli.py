@@ -1,9 +1,12 @@
-"""S-05 CLI polish — --version, --config-dir, central exit-code table, sync --check."""
+"""Exit codes, global options and `sync --check`."""
+import importlib
 import json
 
+import pytest
 from typer.testing import CliRunner
 
 from servan import __version__
+from servan.cli import run
 from servan.cli.app import app
 
 runner = CliRunner()
@@ -16,7 +19,7 @@ def test_version():
 
 
 def test_config_dir_option(cfg_dir, project, monkeypatch):
-    monkeypatch.delenv("SERVAN_CONFIG_DIR", raising=False)  # prove the flag, not env, is used
+    monkeypatch.delenv("SERVAN_CONFIG_DIR", raising=False)
     result = runner.invoke(app, ["--config-dir", str(cfg_dir), "sync", "-p", str(project)])
     assert result.exit_code == 0, result.output
     payload = json.loads((project / "opencode.json").read_text())
@@ -27,7 +30,7 @@ def test_sync_check_writes_nothing_and_exits_3_on_drift(cfg_dir, project):
     result = runner.invoke(app, ["sync", "-p", str(project), "--check"])
     assert result.exit_code == 3
     assert "drift" in result.output
-    assert not (project / "opencode.json").exists()          # diff-only, no write
+    assert not (project / "opencode.json").exists()
 
 
 def test_sync_check_passes_after_sync(cfg_dir, project):
@@ -47,21 +50,32 @@ def test_sync_check_detects_agent_drift(cfg_dir, project):
 
 
 def test_config_error_exits_2(tmp_path, monkeypatch):
-    monkeypatch.setenv("SERVAN_CONFIG_DIR", str(tmp_path))   # dir without any .toml layers
+    monkeypatch.setenv("SERVAN_CONFIG_DIR", str(tmp_path))
     result = runner.invoke(app, ["sync", "-p", str(tmp_path)])
     assert result.exit_code == 2
     assert "servan:" in result.output
 
 
-def test_unexpected_error_exits_1(cfg_dir, project, monkeypatch):
-    import importlib
-
-    cli_module = importlib.import_module("servan.cli.app")
-
-    def boom(self, root, *, check=False):
+def test_unexpected_error_exits_1(monkeypatch, capsys):
+    def boom():
         raise RuntimeError("boom")
 
-    monkeypatch.setattr(cli_module.SyncService, "sync", boom)
+    monkeypatch.setattr(importlib.import_module("servan.cli.app"), "app", boom)
+    with pytest.raises(SystemExit) as stop:
+        run()
+    assert stop.value.code == 1
+    assert "unexpected error" in capsys.readouterr().err
+
+
+def test_sync_does_not_write_when_any_part_of_the_config_is_wrong(cfg_dir, project):
+    (project / ".servan.toml").write_text('profile = "test"\nstandards = ["nope"]\n')
+    before = (project / ".opencode/agent/engineer.md").read_bytes()
     result = runner.invoke(app, ["sync", "-p", str(project)])
-    assert result.exit_code == 1
-    assert "unexpected error" in result.output
+    assert result.exit_code == 2
+    assert not (project / "opencode.json").exists()
+    assert (project / ".opencode/agent/engineer.md").read_bytes() == before
+
+
+def test_second_sync_updates_nothing(cfg_dir, project):
+    assert "2 of 2 artifacts updated" in runner.invoke(app, ["sync", "-p", str(project)]).output
+    assert "0 of 2 artifacts updated" in runner.invoke(app, ["sync", "-p", str(project)]).output

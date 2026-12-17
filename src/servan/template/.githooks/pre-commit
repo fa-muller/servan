@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# core.hooksPath points here, which disables any hooks bd installed into .git/hooks —
-# so this hook takes over both duties: flush ledger state, then regenerate the status page.
-if command -v bd >/dev/null 2>&1 && [ -d .beads ]; then
-  bd sync >/dev/null 2>&1 || true          # Dolt DB -> .beads/ JSONL export
-  if git diff --cached --name-only | grep -q '^\.beads/' || ! git diff --quiet -- .beads 2>/dev/null; then
-    git add .beads
-    tools/wiki-status.sh && git add wiki/status.md
-  fi
+# core.hooksPath points here, so the hooks bd installs for itself do not run.
+# Export the ledger and refresh the status page whenever the ledger changed.
+command -v bd >/dev/null 2>&1 && [ -d .beads ] || exit 0
+
+bd export -o .beads/issues.jsonl >/dev/null 2>&1 || exit 0
+if [ -n "$(git status --porcelain -- .beads)" ]; then
+  git add .beads
+  tools/wiki-status.sh && git add wiki/status.md
 fi

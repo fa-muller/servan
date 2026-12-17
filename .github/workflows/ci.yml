@@ -7,15 +7,16 @@ on:
 
 jobs:
   test:
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v4
       - uses: astral-sh/setup-uv@v5
-      - name: Install Python
-        run: uv python install
-      - name: Sync dependencies
-        run: uv sync --locked
-      - name: Ruff
-        run: uv run ruff check
-      - name: Pytest
-        run: uv run pytest -q
+      - run: uv sync --locked
+      - run: uv run ruff check
+      - run: uv run mypy
+      - run: uv run pytest -q
+      - run: uv run servan lint

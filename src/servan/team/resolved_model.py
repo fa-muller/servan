@@ -1,4 +1,4 @@
-"""ResolvedModel — immutable value object: a role's alias resolved through the config layers."""
+"""A model alias resolved to its provider and id."""
 from __future__ import annotations
 
 from dataclasses import dataclass

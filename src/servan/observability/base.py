@@ -1,5 +1,4 @@
-"""Watch seams — SessionSource / SessionControl ABCs + WatchError (S-13).
-Package-local, matching the scaffold/ledger/council convention."""
+"""What the watch daemon needs from an agent runtime."""
 from __future__ import annotations
 
 import abc
@@ -9,17 +8,16 @@ from .session import AgentSession
 
 
 class WatchError(ServanError):
-    """OpenCode server unreachable, unexpected payload shape, or failed warden side effect."""
+    """The OpenCode server is unreachable or answered in an unexpected shape."""
     exit_code = 2
 
 
 class SessionSource(abc.ABC):
     @abc.abstractmethod
-    def sessions(self) -> list[AgentSession]:
-        """All live agent sessions as one snapshot."""
+    def sessions(self) -> list[AgentSession]: ...
 
 
 class SessionControl(abc.ABC):
     @abc.abstractmethod
     def respawn(self, session: AgentSession, note: str) -> None:
-        """Kill the session; respawn its role with bead + note + linked wiki pages only."""
+        """Replace the session with a fresh one in the same role, opened with `note`."""

@@ -1,17 +1,14 @@
-"""OpenCode server adapters. SHAPES VERIFIED 2026-08-07 against a live v1.18.15 server
-(fixtures: tests/fixtures/opencode/):
+"""Adapters for the OpenCode server API, checked against v1.18.15.
 
-- GET /session                    -> list of {id, agent, directory, cost,
-                                     model: {id, providerID}, tokens: {...}, ...}
-- GET /session/{id}/message       -> list of {info: {role, tokens: {total, ...}}, parts}
-
-tokens_in_context = the LAST assistant message's tokens.total (the context the next
-turn starts from). model_alias/ctx resolve via models.toml (spec.id + provider match);
-unresolvable models stay alias/ctx=None so the warden abstains (fail-safe)."""
+OpenCode scopes sessions by project directory. Requests without a `directory` apply to the
+directory the server was started in, so watching a project always passes its own.
+"""
 from __future__ import annotations
 
 import json
+import pathlib
 import urllib.error
+import urllib.parse
 import urllib.request
 from collections.abc import Mapping
 from typing import Any
@@ -24,101 +21,100 @@ from .session import AgentSession
 
 
 class OpenCodeSessionSource(SessionSource):
+    """The sessions of one project, stored ones included."""
+
     def __init__(self, base_url: str, models: Mapping[str, ModelSpec],
-                 timeout: float = 5.0) -> None:
-        self._base = base_url.rstrip("/")
+                 project: pathlib.Path, timeout: float = 5.0) -> None:
+        self._base = base_url
         self._models = models
+        self._directory = str(project.resolve())
         self._timeout = timeout
 
     def sessions(self) -> list[AgentSession]:
-        raw = self._get("/session")
-        if not isinstance(raw, list):
-            raise WatchError(f"unexpected /session shape: expected list, got {type(raw).__name__}")
-        return [self._map(item) for item in raw]
+        statuses = self._get("/session/status")  # leaves out idle sessions
+        try:
+            busy = {key for key, status in statuses.items() if status.get("type") != "idle"}
+            return [self._session(item, item["id"] in busy) for item in self._get("/session")]
+        except (AttributeError, KeyError, TypeError, ValidationError) as exc:
+            raise WatchError(f"unexpected session data from {self._base}: {exc!r}; "
+                             "this OpenCode version may not be supported") from exc
 
-    def _map(self, item: dict[str, Any]) -> AgentSession:
+    def _session(self, item: dict[str, Any], busy: bool) -> AgentSession:
         model = item.get("model") or {}
-        alias, spec = self._resolve(model.get("id"), model.get("providerID"))
         tokens = item.get("tokens") or {}
         cache = tokens.get("cache") or {}
-        try:
-            return AgentSession(
-                session_id=item["id"],
-                role=item.get("agent"),
-                model_alias=alias,
-                provider_id=model.get("providerID"),
-                directory=item.get("directory"),
-                tokens_in_context=self._context_tokens(item["id"]),
-                ctx=spec.ctx if spec else None,
-                cost=float(item.get("cost") or 0.0),
-                tokens_in=int(tokens.get("input") or 0),
-                tokens_out=int(tokens.get("output") or 0),
-                tokens_cached=int(cache.get("read") or 0),
-            )
-        except (KeyError, ValidationError, TypeError) as exc:
-            raise WatchError(f"unexpected session entry shape: {exc} — "
-                             "server version drift? re-verify fixtures (tests/fixtures/opencode/)") from exc
+        alias, spec = self._resolve(model.get("id"), model.get("providerID"))
+        return AgentSession(
+            session_id=item["id"],
+            role=item.get("agent"),
+            model_alias=alias,
+            provider_id=model.get("providerID"),
+            directory=item.get("directory"),
+            busy=busy,
+            tokens_in_context=self._context_tokens(item["id"]) if busy else None,
+            ctx=spec.ctx if spec else None,
+            cost=item.get("cost") or 0.0,
+            # OpenCode reports cache reads and writes outside `input`, reasoning outside `output`.
+            tokens_in=(tokens.get("input") or 0) + (cache.get("write") or 0),
+            tokens_out=(tokens.get("output") or 0) + (tokens.get("reasoning") or 0),
+            tokens_cached=cache.get("read") or 0,
+        )
 
     def _context_tokens(self, session_id: str) -> int:
-        """The context the next turn starts from: last assistant message's tokens.total."""
-        messages = self._get(f"/session/{session_id}/message")
-        if not isinstance(messages, list):
-            return 0
-        assistants = [m.get("info", {}) for m in messages
-                      if isinstance(m, dict) and m.get("info", {}).get("role") == "assistant"]
-        if not assistants:
-            return 0
-        return int((assistants[-1].get("tokens") or {}).get("total") or 0)
+        """Size of the last finished turn. The reply being written has no total yet."""
+        for message in reversed(self._get(f"/session/{session_id}/message")):
+            total = (message["info"].get("tokens") or {}).get("total")
+            if total:
+                return int(total)
+        return 0
 
     def _resolve(self, model_id: str | None,
-                 provider_id: str | None) -> tuple[str | None, ModelSpec | None]:
-        for alias, spec in self._models.items():
-            if spec.id == model_id and spec.provider == provider_id:
-                return alias, spec
-        for alias, spec in self._models.items():          # fallback: id-only match
-            if spec.id == model_id:
-                return alias, spec
-        return None, None
+                 provider: str | None) -> tuple[str | None, ModelSpec | None]:
+        matches = [(alias, spec) for alias, spec in self._models.items() if spec.id == model_id]
+        exact = [match for match in matches if match[1].provider == provider]
+        return next(iter(exact or matches), (None, None))
 
     def _get(self, path: str) -> Any:
         try:
-            with urllib.request.urlopen(f"{self._base}{path}",
-                                        timeout=self._timeout) as response:
-                return json.loads(response.read())
-        except (urllib.error.URLError, TimeoutError, json.JSONDecodeError) as exc:
-            raise WatchError(f"cannot poll OpenCode server at {self._base} ({exc}) — "
+            return _request("GET", self._base, path, self._directory, timeout=self._timeout)
+        except (OSError, json.JSONDecodeError) as exc:
+            raise WatchError(f"cannot poll the OpenCode server at {self._base} ({exc}); "
                              "is `opencode serve` running?") from exc
 
 
 class OpenCodeSessionControl(SessionControl):
-    """Kill+respawn protocol (S-13): abort -> delete -> create -> prompt_async with the
-    warden note. POST/DELETE /session live-verified 2026-08-07 (v1.18.15); abort and
-    prompt_async shapes per opencode.ai/docs/server (not live-tested)."""
-
     def __init__(self, base_url: str, timeout: float = 10.0) -> None:
-        self._base = base_url.rstrip("/")
+        self._base = base_url
         self._timeout = timeout
 
     def respawn(self, session: AgentSession, note: str) -> None:
-        role = session.role or "build"
-        self._request("POST", f"/session/{session.session_id}/abort")
-        self._request("DELETE", f"/session/{session.session_id}")
-        created = self._request("POST", "/session",
-                                {"title": f"warden respawn: {role}"})
-        new_id = created.get("id") if isinstance(created, dict) else None
-        if not new_id:
-            raise WatchError(f"respawn of {session.session_id}: POST /session returned no id "
-                             f"— old session already deleted; recreate manually")
-        self._request("POST", f"/session/{new_id}/prompt_async",
-                      {"agent": role, "parts": [{"type": "text", "text": note}]})
+        old = f"/session/{session.session_id}"
+        self._send("POST", f"{old}/abort", session)
+        created = self._send("POST", "/session", session,
+                             {"title": f"warden respawn: {session.role or 'default agent'}"})
+        prompt: dict[str, Any] = {"parts": [{"type": "text", "text": note}]}
+        if session.role:
+            prompt["agent"] = session.role
+        self._send("POST", f"/session/{created['id']}/prompt_async", session, prompt)
+        # Last, so a failure above still leaves the old transcript to recover from.
+        self._send("DELETE", old, session)
 
-    def _request(self, method: str, path: str, body: dict | None = None) -> Any:
-        data = json.dumps(body).encode() if body is not None else None
-        request = urllib.request.Request(f"{self._base}{path}", data=data, method=method,
-                                         headers={"Content-Type": "application/json"})
+    def _send(self, method: str, path: str, session: AgentSession,
+              body: dict[str, Any] | None = None) -> Any:
         try:
-            with urllib.request.urlopen(request, timeout=self._timeout) as response:
-                payload = response.read()
-        except (urllib.error.URLError, TimeoutError) as exc:
-            raise WatchError(f"session control failed: {method} {path} ({exc})") from exc
-        return json.loads(payload) if payload else None
+            return _request(method, self._base, path, session.directory, body, self._timeout)
+        except (OSError, json.JSONDecodeError) as exc:
+            raise WatchError(f"respawn of {session.session_id} stopped at "
+                             f"{method} {path}: {exc}") from exc
+
+
+def _request(method: str, base_url: str, path: str, directory: str | None,
+             body: dict[str, Any] | None = None, timeout: float = 5.0) -> Any:
+    query = f"?{urllib.parse.urlencode({'directory': directory})}" if directory else ""
+    request = urllib.request.Request(
+        f"{base_url.rstrip('/')}{path}{query}", method=method,
+        data=None if body is None else json.dumps(body).encode(),
+        headers={"Content-Type": "application/json"})
+    with urllib.request.urlopen(request, timeout=timeout) as response:
+        payload = response.read()
+    return json.loads(payload) if payload else None

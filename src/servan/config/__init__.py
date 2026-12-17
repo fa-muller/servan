@@ -1,5 +1,5 @@
+from ..errors import ConfigError
 from .council_settings import CouncilSettings
-from .errors import ConfigError
 from .global_config import GlobalConfig
 from .loader import ConfigLoader
 from .model_spec import ModelSpec

@@ -1,4 +1,4 @@
-"""ConfigLoader — layered TOML -> validated pydantic config objects."""
+"""Reads the layered TOML configuration."""
 from __future__ import annotations
 
 import os
@@ -8,20 +8,20 @@ from typing import Any
 
 from pydantic import ValidationError
 
+from ..errors import ConfigError
 from ..logging_setup import get_logger
-from .errors import ConfigError
 from .global_config import GlobalConfig
 from .project_config import ProjectConfig
 
 _log = get_logger("config.loader")
 
 SCHEMA_VERSION = 1
-REQUIRED_LAYERS: tuple[str, ...] = ("providers", "models", "profiles")
-OPTIONAL_LAYERS: tuple[str, ...] = ("prices",)
+REQUIRED_LAYERS = ("providers", "models", "profiles")
+OPTIONAL_LAYERS = ("prices",)
 
 
 class ConfigLoader:
-    """Loads ~/.config/servan/*.toml (override: SERVAN_CONFIG_DIR) and <repo>/.servan.toml."""
+    """Reads ~/.config/servan (or $SERVAN_CONFIG_DIR) and a project's .servan.toml."""
 
     def __init__(self, config_dir: pathlib.Path | None = None) -> None:
         self._dir = config_dir or pathlib.Path(
@@ -38,51 +38,50 @@ class ConfigLoader:
 
     def load_global(self) -> GlobalConfig:
         merged: dict[str, Any] = {}
-        for layer in REQUIRED_LAYERS:
-            merged.update(self._load_layer(self._dir / f"{layer}.toml", layer))
-        for layer in OPTIONAL_LAYERS:
+        for layer in (*REQUIRED_LAYERS, *OPTIONAL_LAYERS):
             path = self._dir / f"{layer}.toml"
-            if path.exists():
-                merged.update(self._load_layer(path, layer))
+            if layer in REQUIRED_LAYERS or path.exists():
+                merged.update(read_layer(path))
+        merged.pop("currency", None)  # a note for the reader of prices.toml
         try:
-            cfg = GlobalConfig.model_validate(merged)
+            config = GlobalConfig.model_validate(merged)
         except ValidationError as exc:
-            raise ConfigError(_summarize(exc)) from exc
-        cfg.cross_validate()
-        _log.info("loaded global config from %s (%d models, %d profiles)",
-                  self._dir, len(cfg.models), len(cfg.profiles))
-        return cfg
+            raise ConfigError(f"{self._dir}: {first_error(exc)}") from exc
+        config.cross_validate()
+        _log.info("loaded %s (%d models, %d profiles)",
+                  self._dir, len(config.models), len(config.profiles))
+        return config
 
     def load_project(self, root: pathlib.Path) -> ProjectConfig:
         path = root / ".servan.toml"
         if not path.exists():
-            _log.info("no .servan.toml in %s — using defaults", root)
+            _log.info("no .servan.toml in %s, using defaults", root)
             return ProjectConfig()
         try:
-            return ProjectConfig.model_validate(self._read_toml(path))
+            return ProjectConfig.model_validate(_read_toml(path))
         except ValidationError as exc:
-            raise ConfigError(f"{path}: {_summarize(exc)}") from exc
-
-    def _load_layer(self, path: pathlib.Path, layer: str) -> dict[str, Any]:
-        data = self._read_toml(path)
-        if data.pop("schema", None) != SCHEMA_VERSION:
-            raise ConfigError(f"{layer}.toml: schema != {SCHEMA_VERSION} — migrate per manual §9")
-        if layer == "prices":
-            data.pop("currency", None)  # informational for dashboards; not modeled yet
-        return data
-
-    @staticmethod
-    def _read_toml(path: pathlib.Path) -> dict[str, Any]:
-        try:
-            with open(path, "rb") as fh:
-                return tomllib.load(fh)
-        except FileNotFoundError as exc:
-            raise ConfigError(f"missing {path} — see setup manual §3") from exc
-        except tomllib.TOMLDecodeError as exc:
-            raise ConfigError(f"invalid TOML in {path}: {exc}") from exc
+            raise ConfigError(f"{path}: {first_error(exc)}") from exc
 
 
-def _summarize(exc: ValidationError) -> str:
-    first = exc.errors()[0]
-    loc = ".".join(str(part) for part in first["loc"])
-    return f"config invalid at '{loc}': {first['msg']}"
+def read_layer(path: pathlib.Path) -> dict[str, Any]:
+    data = _read_toml(path)
+    version = data.pop("schema", None)
+    if version != SCHEMA_VERSION:
+        raise ConfigError(f"{path}: expected `schema = {SCHEMA_VERSION}`, found {version!r}")
+    return data
+
+
+def first_error(exc: ValidationError) -> str:
+    error = exc.errors()[0]
+    location = ".".join(str(part) for part in error["loc"])
+    return f"invalid value at '{location}': {error['msg']}"
+
+
+def _read_toml(path: pathlib.Path) -> dict[str, Any]:
+    try:
+        with open(path, "rb") as handle:
+            return tomllib.load(handle)
+    except FileNotFoundError as exc:
+        raise ConfigError(f"missing {path}; copy a starting point from examples/config") from exc
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError(f"invalid TOML in {path}: {exc}") from exc

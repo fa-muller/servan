@@ -70,5 +70,3 @@ dolt:
 export:
     auto: true
     interval: 0s
-sync:
-    remote: "git+https://github.com/fablukm/servan.git"

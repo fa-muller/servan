@@ -1,17 +1,18 @@
-"""S-10 canary — golden beads in tasks/golden/, scratch worktrees, pass-rate compare,
-exit 5 + table on regression."""
+"""Comparing two models on golden beads."""
 import importlib
 import textwrap
 from pathlib import Path
 
 import pytest
+from fakes import RecordingRunner
 from typer.testing import CliRunner
 
-from servan.canary import CanaryRunner
+from servan.canary import CanaryRunner, OpenCodeTrial
+from servan.canary.opencode_trial import parse_bead
 from servan.canary.trial import BeadTrial
 from servan.cli.app import app
 from servan.config import GlobalConfig, ModelSpec, ProjectConfig, ProviderConfig
-from servan.config.errors import ConfigError
+from servan.errors import ConfigError, MissingToolError, ProcessError
 
 
 def _config() -> GlobalConfig:
@@ -24,12 +25,15 @@ def _config() -> GlobalConfig:
     )
 
 
-class FakeRunner:
-    def __init__(self) -> None:
-        self.calls: list[tuple[tuple[str, ...], Path | None]] = []
+class Failing:
+    """A runner whose `broken` command raises the given error."""
 
-    def run(self, *argv: str, cwd: Path | None = None) -> str:
-        self.calls.append((argv, cwd))
+    def __init__(self, broken, error):
+        self._broken, self._error = broken, error
+
+    def run(self, *argv, cwd=None):
+        if argv[0] == self._broken:
+            raise self._error
         return ""
 
 
@@ -52,30 +56,57 @@ def _beads(root: Path, names=("b1", "b2", "b3", "b4")) -> None:
 
 def test_pass_rates_and_worktree_isolation(tmp_path):
     _beads(tmp_path)
-    runner = FakeRunner()
+    runner = RecordingRunner()
     report = CanaryRunner(_config(), FakeTrial({"qwen3-coder:14b"}), runner).run(
         tmp_path, ProjectConfig(profile="test"), "engineer", "local/new")
     assert report.incumbent == "local/coder" and report.candidate == "local/new"
     assert report.incumbent_pass_rate == 1.0
     assert report.candidate_pass_rate == 0.5
     assert report.regressed
-    adds = [argv for argv, _ in runner.calls if argv[:3] == ("git", "worktree", "add")]
-    prunes = [argv for argv, _ in runner.calls if argv[:3] == ("git", "worktree", "prune")]
-    assert len(adds) == 2 and len(prunes) == 2            # one scratch worktree per side
+    scratch = [argv[4] for argv in runner.commands if argv[:3] == ("git", "worktree", "add")]
+    assert len(set(scratch)) == 8
+    assert not any(Path(folder).exists() for folder in scratch)
+    assert runner.commands.count(("git", "worktree", "prune", "--expire", "now")) == 8
     assert all(cwd == tmp_path for _, cwd in runner.calls)
-    assert all(not Path(argv[4]).exists() for argv in adds)  # scratch cleaned up
+
+
+def test_missing_opencode_stops_the_canary(tmp_path):
+    _beads(tmp_path)
+    runner = Failing("opencode", MissingToolError("`opencode` not found on PATH"))
+    with pytest.raises(MissingToolError):
+        CanaryRunner(_config(), OpenCodeTrial(runner), runner).run(
+            tmp_path, ProjectConfig(profile="test"), "engineer", "local/new")
+
+
+def test_incumbent_that_passes_nothing_proves_nothing(tmp_path):
+    _beads(tmp_path)
+    runner = Failing("sh", ProcessError("2 failed"))
+    with pytest.raises(ConfigError, match="passes none of the golden beads"):
+        CanaryRunner(_config(), OpenCodeTrial(runner), runner).run(
+            tmp_path, ProjectConfig(profile="test"), "engineer", "local/new")
+
+
+def test_golden_bead_frontmatter_names_the_check(tmp_path):
+    bead = tmp_path / "b.md"
+    bead.write_text("---\ncheck: npm test\n---\nAdd a button.\n")
+    assert parse_bead(bead) == ("Add a button.", "npm test")
+    bead.write_text("Add a button.\n")
+    assert parse_bead(bead) == ("Add a button.", "uv run pytest -q")
+    bead.write_text("---\ncheck: npm test\n")
+    with pytest.raises(ConfigError, match="unterminated"):
+        parse_bead(bead)
 
 
 def test_unknown_candidate_alias_fails_loud(tmp_path):
     _beads(tmp_path)
     with pytest.raises(ConfigError, match="unknown model alias 'nope'"):
-        CanaryRunner(_config(), FakeTrial(set()), FakeRunner()).run(
+        CanaryRunner(_config(), FakeTrial(set()), RecordingRunner()).run(
             tmp_path, ProjectConfig(profile="test"), "engineer", "nope")
 
 
 def test_missing_golden_beads_fail_loud(tmp_path):
     with pytest.raises(ConfigError, match="golden beads"):
-        CanaryRunner(_config(), FakeTrial(set()), FakeRunner()).run(
+        CanaryRunner(_config(), FakeTrial(set()), RecordingRunner()).run(
             tmp_path, ProjectConfig(profile="test"), "engineer", "local/new")
 
 
@@ -113,7 +144,7 @@ def canary_env(tmp_path, monkeypatch):
 def _patch_trial(monkeypatch, trial: BeadTrial) -> None:
     cli = importlib.import_module("servan.cli.app")
     monkeypatch.setattr(cli, "OpenCodeTrial", lambda runner: trial)
-    monkeypatch.setattr(cli, "SubprocessRunner", FakeRunner)  # no real git in tmp projects
+    monkeypatch.setattr(cli, "SubprocessRunner", RecordingRunner)
 
 
 def test_regression_exit5_with_table(canary_env, monkeypatch):

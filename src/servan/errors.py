@@ -1,17 +1,20 @@
-"""Error hierarchy: one base, exit codes carried by the type (mapped centrally in cli)."""
+"""Expected failures. The message is shown to the user; the CLI exits with `exit_code`."""
 from __future__ import annotations
 
 
 class ServanError(Exception):
-    """Base for all expected failures. `exit_code` is honored by the CLI guard."""
-    exit_code: int = 1
+    exit_code = 1
 
 
 class ConfigError(ServanError):
-    """Invalid or inconsistent configuration. Message is user-facing."""
+    """Invalid, missing or inconsistent configuration."""
     exit_code = 2
 
 
 class ProcessError(ServanError):
-    """An external tool (git, bd, …) failed."""
-    exit_code = 1
+    """An external command ran and failed."""
+
+
+class MissingToolError(ProcessError):
+    """An external command is not installed."""
+    exit_code = 2

@@ -1,12 +1,12 @@
-"""ProviderConfig — transport layer entry (providers.toml)."""
+"""One entry of providers.toml."""
 from __future__ import annotations
 
-from enum import Enum
+from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict, model_validator
 
 
-class ProviderKind(str, Enum):
+class ProviderKind(StrEnum):
     BUILTIN = "builtin"
     OPENAI_COMPATIBLE = "openai-compatible"
 

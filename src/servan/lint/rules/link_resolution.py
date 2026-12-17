@@ -1,4 +1,4 @@
-"""Rule: every markdown link and servan `links[].target` resolves inside wiki/ + specs/ (ERROR)."""
+"""Every link resolves to a page in wiki/ or specs/."""
 from __future__ import annotations
 
 from collections.abc import Sequence

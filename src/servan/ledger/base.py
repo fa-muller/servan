@@ -1,17 +1,21 @@
-"""TaskLedger ABC + task value types. Backend-agnostic view of the episodic memory."""
+"""The task ledger as servan sees it."""
 from __future__ import annotations
 
 import abc
-from enum import Enum
+from datetime import datetime
+from enum import StrEnum
 
 from pydantic import BaseModel, ConfigDict
 
-
-class LedgerError(Exception):
-    """Ledger backend unavailable or a command failed. Message is user-facing."""
+from ..errors import ServanError
 
 
-class TaskStatus(str, Enum):
+class LedgerError(ServanError):
+    """The ledger backend is missing or refused a command."""
+    exit_code = 2
+
+
+class TaskStatus(StrEnum):
     OPEN = "open"
     IN_PROGRESS = "in_progress"
     BLOCKED = "blocked"
@@ -19,33 +23,24 @@ class TaskStatus(str, Enum):
 
 
 class TaskRecord(BaseModel):
-    """One task. extra='allow' because backend JSON shapes evolve (verify: `bd prime`)."""
-    model_config = ConfigDict(extra="allow", frozen=True)
+    model_config = ConfigDict(extra="ignore", frozen=True)
 
     id: str
     title: str = ""
     status: str = ""
     priority: int | None = None
-    assignee: str | None = None
+    closed_at: datetime | None = None
 
 
 class TaskLedger(abc.ABC):
     @abc.abstractmethod
-    def probe(self) -> None:
-        """Fail fast (LedgerError) if the backend is missing or its CLI drifted."""
+    def tasks(self) -> list[TaskRecord]:
+        """Every task, whatever its status."""
 
     @abc.abstractmethod
-    def ready(self) -> list[TaskRecord]: ...
-
-    @abc.abstractmethod
-    def list(self, status: TaskStatus | None = None, priority: int | None = None) -> list[TaskRecord]: ...
-
-    @abc.abstractmethod
-    def claim(self, task_id: str) -> None: ...
-
-    @abc.abstractmethod
-    def close(self, task_id: str, reason: str) -> None: ...
+    def ready(self) -> list[TaskRecord]:
+        """Open tasks with no unresolved blockers."""
 
     @abc.abstractmethod
     def annotate(self, task_id: str, note: str) -> None:
-        """Append a note to a task (warden checkpoint requests; never clobbers)."""
+        """Append a note to a task, keeping earlier notes."""
