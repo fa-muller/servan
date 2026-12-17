@@ -1,21 +1,16 @@
 # servan
 
-servan runs coding agents under rules they cannot break. Each role has its own model and its own
-rights: a cloud model writes the application, while only a model in your own network gets to see
-customer data.
+## Why servan
 
-In Swiss folklore, a *servan* is a house spirit that keeps the household running.
+In Swiss folklore, a *servan* is a house spirit that keeps the household running. This *servan* is tuned to work for a long time without losing context, since context is saved in an Open Knowledge Format.
 
-## Why this exists
+Of course, context is not an issue anymore for frontier models and latest harnesses. However, these come with their own issue: **data governance**.
 
-Agentic engineering has a data governance problem. A coding agent opens files, runs commands and
-sends whatever comes back to its model. If that model is in the cloud, so is the customer record that
-a failing test just printed. A prompt can ask the agent to stay away from it, but nothing stops the
-agent.
+Basically we are given the choice: quality at the price of confidentiality. For those working under an NDA and without LLM gateways available, there is no viable alternative to going fully local.
 
-Running everything on local models would solve this, at the price of giving up the stronger ones.
-servan splits the work: whatever touches confidential files is restricted to local LLMs, and the
-rest may go to the cloud.
+Servan consists of a team of coding agents with fixed tasks and tool availability. Each can be assigned a different LLM, either local or through an API. For example, an architect or an engineer does not need to access confidential data, but only needs to know metadata of tables. Servan lets you staff such roles with the latest API frontier model and remove data access tools, while assigning data access only to fully local models.
+
+The different roles are assigned rigidly. Handovers are done in a parametrized structure.
 
 The models get no tools of their own. servan reads the files, runs the tests and writes the changes
 for them, and it decides each time which model may see the result. That way it can enforce rules a
@@ -33,25 +28,29 @@ prompt can only ask for:
 
 ## Performance compared to OpenCode
 
-The rules cost little. With the same model, servan passed 97% of the hidden tests and OpenCode 99%, at
-about the same price. servan's model read 31 times fewer tokens to get there.
+The rules cost little. With the same model, servan passed 97% of the hidden tests and OpenCode 99%. servan read 31 times fewer tokens to get there.
 
-| | Hidden tests passed | Exercises solved completely | Tokens read per run | Tokens written per run | List price, 24 runs |
-|---|---|---|---|---|---|
-| servan | 97% | 19 of 24 | **2,100** | 9,700 | $0.12 |
-| OpenCode | 99% | 22 of 24 | 67,200 | 3,400 | $0.11 |
+| | Hidden tests passed | Exercises solved completely | Tokens read per run | Tokens written per run |
+|---|---|---|---|---|
+| servan | 97% | 19 of 24 | **2,100** | 9,700 |
+| OpenCode | 99% | 22 of 24 | 67,200 | 3,400 |
 
 Both worked on 12 Python exercises from the
 [polyglot benchmark](https://github.com/Aider-AI/polyglot-benchmark), drawn at random, twice each, with
-`qwen3.8-flash`. They saw every second test and were graded with all of them.
+`qwen3.8-flash`, called through its API. They saw every second test and were graded with all of them.
 
 servan reads so little because there is no agent loop that sends its history again with every step.
 It writes more because each attempt sends complete files. OpenCode solved three runs more. With 24
 runs each that can be chance, but servan is not the better programmer. Its advantage is that it
 keeps confidential data in the house and can show what each model has seen.
 
-The exercises contain no confidential data, so the numbers describe the loop and not the masking.
-[Evaluation](docs/evaluation.md) has the method, the intervals and what has not been measured yet.
+The exercises are short and contain no confidential data, so the numbers say nothing about larger
+projects or the masking. To repeat the comparison you need Docker and an API key in `.env`, see
+`.env.example`:
+
+```bash
+uv run python evals/run.py exercises --model alibaba/qwen3.8-flash --trials 2
+```
 
 ## Example
 
@@ -75,8 +74,8 @@ write = ["shop/customers.py"]
 $ servan access
 role               model                              zone      confidential files
 data-engineer      house/qwen3.8-flash                local     cleared
-engineer           deepseek/deepseek-flash            external  never sent
-tester             deepseek/deepseek-flash            external  never sent
+engineer           anthropic/claude-opus-5-5          external  never sent
+tester             anthropic/claude-opus-5-5          external  never sent
 1 confidential file(s) match ['data/*']
 
 $ servan run --file tasks/1-load-customers.md --file tasks/2-count-countries.md
@@ -84,12 +83,24 @@ $ servan run --file tasks/1-load-customers.md --file tasks/2-count-countries.md
 2-count-countries: done in 1 attempt(s); 2 test(s) that failed before pass now
 ```
 
-The output of `servan run` is from a test with Gemma 4 E4B, a small model on a 6 GB graphics card, as
-data engineer. Three times it tried to copy values from the customer file into the code. servan
-refused, and the fifth attempt passed. DeepSeek did the second task without receiving the file.
+Any model can take any role, as long as cleared roles stay local. The output of `servan run` is from
+a test with other models. The data engineer was Gemma 4 E4B, a small model on a 6 GB graphics card.
+Three times it tried to copy values from the customer file into the code. servan refused, and the
+fifth attempt passed. DeepSeek did the second task without receiving the file.
 
-[Getting started](docs/getting-started.md#keep-customer-data-in-the-house) explains how to run this
-example, which comes with invented customers.
+The example is in `examples/customer-data`, with invented customers. Enter your local model in its
+`config` folder and set `DEEPSEEK_API_KEY`, or give `engineer` and `tester` the model `cloud/opus` and
+set `ANTHROPIC_API_KEY`. Work on a copy, because servan commits to it:
+
+```bash
+cp -r examples/customer-data /tmp/customer-data && cd /tmp/customer-data/project
+mkdir data && mv customers.sample.csv data/customers.csv
+git init -b work && git add -A && git commit -m "Start"
+export SERVAN_CONFIG_DIR=/tmp/customer-data/config
+servan access
+servan run --file tasks/1-load-customers.md --file tasks/2-count-countries.md
+cat .servan/logs/sent.jsonl
+```
 
 ## How it works
 
@@ -121,8 +132,33 @@ so servan refuses to combine it with confidential data.
 
 For decisions that are expensive to reverse, `servan council` puts a spec to a vote: several
 roles judge it independently, each may block only in its own field, and after a fixed number of rounds
-the open question goes to you. The [meeting protocol](docs/architecture.md#the-council) is drawn as a
-sequence diagram.
+the open question goes to you.
+
+```mermaid
+sequenceDiagram
+    actor human as You
+    participant servan
+    participant voters as Voters<br/>engineer, tester, reviewer, librarian
+    participant architect as Architect
+    participant boss as Boss
+    human->>servan: servan council SPEC.md
+    loop up to max_cycles rounds
+        servan->>voters: proposal, from round 2 with anonymous objections
+        Note over voters: each votes alone and<br/>may block only in its own lane
+        voters-->>servan: verdict, objections with evidence, best counterargument
+        alt nothing blocks
+            servan-->>human: consensus, minutes in wiki/meetings/
+        else a blocking objection, rounds left
+            servan->>architect: proposal and blocking objections
+            architect-->>servan: revised proposal
+        end
+    end
+    opt still blocked after the last round
+        servan->>boss: unresolved objections
+        boss-->>servan: the one question to decide
+        servan-->>human: question, minutes with all objections, exit code 4
+    end
+```
 
 ## Install
 
@@ -133,8 +169,9 @@ mkdir -p ~/.config/servan
 cp -r examples/config/*.toml examples/standards examples/library ~/.config/servan/
 ```
 
-[Getting started](docs/getting-started.md) covers models, new projects and adopting an existing
-repository.
+Enter your models in `providers.toml` and `models.toml`. A provider counts as external unless it says
+`zone = "local"`, which servan accepts only for addresses in your own network. Then run `servan init`
+in an existing repository or `servan new NAME` for a new one.
 
 ## Commands
 
@@ -157,20 +194,16 @@ repository.
 | `servan cost` | Price the token usage of OpenCode sessions |
 
 Tasks come from markdown files or from [Beads](https://github.com/gastownhall/beads). Each kind of
-failure has its own [exit code](docs/architecture.md#exit-codes), so the commands work in CI.
+failure has its own exit code, so the commands work in CI.
 
 ## Design decisions
 
-Each page gives the context, the decision and what it costs:
-
-- [Confidential data needs clearance and a local model](wiki/decisions/confidential-data.md)
-- [Small models write code, servan does the rest](wiki/decisions/small-models-write-code-only.md)
-- [A command decides when a task is done](wiki/decisions/code-decides-done.md)
-- [Vote on contested specs, with lanes and a limit](wiki/decisions/council-with-lanes.md)
-- [Check external tools against the real thing](wiki/decisions/verify-external-tools.md)
-
-The [wiki index](wiki/index.md) lists all of them. The code is described in
-[architecture](docs/architecture.md), the TOML files in [configuration](docs/configuration.md).
+| Decision | What it costs |
+|---|---|
+| Confidential data needs a cleared role and a local model | The cloud model has to work from the code and the task alone |
+| The model writes code, servan does everything else | Strong models cannot explore a project on their own |
+| A command decides when a task is done | Every task needs a check that can fail |
+| Council members may block only in their own field, for a limited number of rounds | Some questions end up with you |
 
 ## Limitations
 
@@ -186,9 +219,7 @@ The [wiki index](wiki/index.md) lists all of them. The code is described in
 - `run` works on one task at a time.
 
 Planned next: labels for more than two levels of confidentiality, tasks in parallel, and a container
-for running the checks. The full list of limits is in
-[architecture](docs/architecture.md#known-limits).
-
+for running the checks.
 ## Development
 
 ```bash
