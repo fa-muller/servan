@@ -53,4 +53,34 @@ stopped. The containers receive the key, so use one with a spending limit.
 
 ## Results
 
-<!-- results -->
+December 2026, OpenCode 1.19.6, `qwen3.8-flash` with its default reasoning. The 12 exercises were
+drawn at random (seed 0) from the 29 that had not been used to develop servan. Two things changed
+after watching the first few of these runs, and servan's runs were then repeated: its own project
+files no longer go into requests, and the final review became optional.
+
+### exercises, alibaba/qwen3.8-flash
+
+12 task(s), medians for tokens.
+
+| Arm | Runs | Solved (95% interval) | Hidden tests passed | Wrongly reported as done | Tokens read | Tokens written |
+|---|---|---|---|---|---|---|
+| opencode | 24 | 22 (74% to 98%) | 99% | 2 | 57,001 | 2,236 |
+| servan | 24 | 19 (60% to 91%) | 97% | 5 | 1,996 | 5,620 |
+
+servan against opencode, solved tasks: -12 points (95% interval -25 to +0).
+
+servan against opencode, hidden tests passed: -2 points (95% interval -4 to +0).
+
+Run times are not reported. OpenCode took between 35 and 520 seconds for comparable work on the
+four-core machine used here, for a reason we did not find, so they would say more about the setup
+than about the tools.
+
+**Backlog.** Plain OpenCode passed all 93 hidden tests in both trials with `qwen3.8-flash`, and in
+one with DeepSeek V4.1 Flash. There is no result for servan yet: it writes tests for each of the eight
+tasks first, which takes this model several minutes per task, and no run had finished when this was
+written.
+
+**Small models.** In single trials with Gemma 4 E4B (4B parameters, 6 GB graphics card) on one
+exercise, OpenCode and pi reported success and passed no hidden test, while servan passed 27 of 31.
+The model's reasoning was switched on for the first two and off for servan, so this is an
+observation and no comparison. It is the reason the direct engine exists.

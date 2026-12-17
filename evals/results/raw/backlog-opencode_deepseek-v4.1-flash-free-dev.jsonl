@@ -1,1 +1,0 @@
-{"suite": "backlog", "task": "splitter", "arm": "servan", "model": "opencode/deepseek-v4.1-flash-free", "trial": 1, "outcome": "timeout", "solved": false, "passed": 0, "tests": 1}

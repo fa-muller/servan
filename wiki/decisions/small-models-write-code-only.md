@@ -38,4 +38,8 @@ Three things came out of trying it:
 
 - The model cannot explore. If servan picks the wrong files, the attempt is wasted.
 - Capable models lose the freedom that makes them good, so the OpenCode engine stays.
-- Entitlements are strict, since the model has no other way to act than its answer.
+- Entitlements are strict, since the model has no other way to act than its answer. This turned out
+  to be worth more than the gain for small models: see
+  [Confidential data](confidential-data.md).
+- With a capable model the engine solves about as many tasks as an agent or slightly fewer. The
+  numbers are in `evals/README.md`.
