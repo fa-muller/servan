@@ -29,9 +29,19 @@ EXERCISES = "https://github.com/Aider-AI/polyglot-benchmark"
 EXERCISES_COMMIT = "7e0611e77b54e2dea774cdc0aa00cf9f7ed6144f"
 ARMS = ("opencode", "opencode-split", "servan", "pi")
 MINUTES = {"backlog": 90, "exercises": 25}
-KEYS = ("ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY",
+KEYS = ("ANTHROPIC_API_KEY", "DASHSCOPE_API_KEY", "DEEPSEEK_API_KEY",
+        "OPENAI_API_KEY", "OPENROUTER_API_KEY",
         "OPENCODE_API_KEY")
 INFRA_RETRIES = 2
+
+
+def load_keys() -> None:
+    """Keys from .env in the repository root. They win over the shell."""
+    path = ROOT.parent / ".env"
+    for line in path.read_text(encoding="utf-8").splitlines() if path.exists() else []:
+        name, separator, value = line.partition("=")
+        if separator and value.strip() and not line.startswith("#"):
+            os.environ[name.strip()] = value.strip().strip("\"'")
 
 
 def build_image() -> None:
@@ -156,6 +166,7 @@ def main() -> None:
     parser.add_argument("--label", default="", help="separate file for an experiment")
     parser.add_argument("--no-build", action="store_true")
     args = parser.parse_args()
+    load_keys()
     arms = args.arms.split(",")
     if "pi" in arms and args.model.startswith("opencode/") and args.model.endswith("-free"):
         parser.error("OpenCode offers its free models to OpenCode only; pi needs a provider key")

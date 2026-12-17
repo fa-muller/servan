@@ -41,6 +41,12 @@ uv run servan lint
 
 ## Code
 
+- Typed throughout: `mypy --strict` passes, no bare `Any` in a public signature.
+- Data that crosses a boundary (TOML, JSON, HTTP, CLI output) is parsed into a pydantic model. Our
+  own config forbids extra fields, third-party data ignores them. Internal values are frozen
+  dataclasses, closed sets are `StrEnum`s.
+- Extension points are ABCs. An implementation sits in its own file beside the ABC.
+- One public class per file; small companion value types may share it.
 - Services receive their collaborators through the constructor. Only `cli/app.py` builds object
   graphs and prints. `SyncService` picks its own renderers and is the one exception.
 - Anything outside the process (git, bd, OpenCode, HTTP, the clock) sits behind a protocol or

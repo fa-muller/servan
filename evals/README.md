@@ -46,6 +46,14 @@ servan arms only:
 uv run python evals/run.py backlog --model opencode/deepseek-v4.1-flash-free --trials 3
 ```
 
+For hosted models, copy `.env.example` to `.env` and fill in a key. One OpenRouter key is enough for
+all of them:
+
+```bash
+uv run python evals/run.py exercises --model openrouter/qwen/qwen4-35b-a3b \
+  --arms opencode,pi,servan
+```
+
 With a model on your own machine all arms can take part. For llama.cpp:
 
 ```bash

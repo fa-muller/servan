@@ -21,16 +21,6 @@ class CostLine:
     cost: float | None
 
 
-def usage_cost(tokens_in: int, tokens_out: int, tokens_cached: int,
-               price: ModelPrice | None) -> float | None:
-    """USD, or None without a price. Without a cache rate, cached tokens cost the input rate."""
-    if price is None:
-        return None
-    cached_rate = price.input_per_m if price.cached_per_m is None else price.cached_per_m
-    return (tokens_in * price.input_per_m + tokens_cached * cached_rate
-            + tokens_out * price.output_per_m) / 1_000_000
-
-
 def summarize(sessions: Iterable[AgentSession],
               prices: Mapping[str, ModelPrice]) -> list[CostLine]:
     groups: dict[tuple[str, str, str], list[AgentSession]] = {}
@@ -43,6 +33,8 @@ def summarize(sessions: Iterable[AgentSession],
         tokens_in = sum(s.tokens_in for s in group)
         tokens_out = sum(s.tokens_out for s in group)
         cached = sum(s.tokens_cached for s in group)
+        price = prices.get(alias)
+        cost = price.cost(tokens_in, tokens_out, cached) if price else None
         lines.append(CostLine(project, role, alias, len(group), tokens_in, tokens_out, cached,
-                              usage_cost(tokens_in, tokens_out, cached, prices.get(alias))))
+                              cost))
     return lines

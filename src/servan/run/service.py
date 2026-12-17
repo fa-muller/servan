@@ -5,15 +5,15 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from ..abstractions import ProcessRunner
-from ..errors import ConfigError
+from ..errors import ConfigError, ServanError
 from ..ledger.base import TaskLedger, TaskRecord
+from ..tasks import Task
 from .history import RunHistory
 from .loop import TaskLoop, TaskResult
-from .prompts import tail
-from .task import Task
 from .workspace import Workspace
 
 BACKLOG_PRIORITY = 4
+NOTE_LIMIT = 4_000
 
 
 class RunService:
@@ -30,7 +30,12 @@ class RunService:
             for task in tasks:
                 if ledger:
                     ledger.claim(task.id)
-                result = self._loop.run(workspace, task)
+                try:
+                    result = self._loop.run(workspace, task)
+                except ServanError:
+                    if ledger:
+                        ledger.release(task.id)
+                    raise
                 if result.passed:
                     workspace.land()
                 self._history.add(result)
@@ -66,4 +71,4 @@ def _record(ledger: TaskLedger, result: TaskResult) -> None:
         ledger.close(result.task.id, f"servan run: {result.summary}")
     else:
         ledger.block(result.task.id,
-                     f"servan run: {result.summary}. Last output:\n{tail(result.failure)}")
+                     f"servan run: {result.summary}. Last output:\n{result.failure[-NOTE_LIMIT:]}")

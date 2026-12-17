@@ -6,6 +6,12 @@
 
 - `servan run` works on tasks until the project's check passes: scratch worktree, failing tests
   first, protected tests, retries with the real output, commit and ledger update at the end.
+- The direct engine, made for small models: one request per attempt without tools or history, always
+  within the model's context size.
+- Entitlements per role, enforced on every change, with a log of refused writes.
+- Attempts that make more tests fail are undone.
+- `wiki/tasks/` gets a page for every finished task, written from evidence.
+- `options` in `models.toml` for extra request fields.
 - `evals/` compares servan with plain OpenCode and pi on the same model.
 - The council can ask providers that only OpenCode can reach, such as Anthropic.
 - `init --no-bd`.

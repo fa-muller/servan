@@ -12,8 +12,13 @@ profile = "local-36gb"
 
 [run]                         # `servan run` works on a task until this command passes
 check = "uv run pytest -q"
+# engine = "opencode"         # default "direct": servan calls the model itself, made for small ones
 # setup = "npm ci"            # run once in the fresh worktree
-# attempts = 3
+# attempts = 12
+
+# [entitlements.engineer]     # enforced on every change; refused writes are logged
+# write = ["src/*", "tests/*"]
+# deny = ["src/generated/*"]
 
 [council]
 enabled = true
