@@ -1,11 +1,9 @@
-"""S-17 agent library — loader enumeration + env override, sync install with provenance +
-profile model, missing model mapping -> exit 2 naming the fix, idempotent add, local edits
-preserved unless --force, remove, new agent scaffold."""
+"""Installing library agents."""
 import hashlib
 import json
-from datetime import UTC, datetime
 
 import pytest
+from fakes import FixedClock
 from typer.testing import CliRunner
 
 from servan.cli.app import app
@@ -21,11 +19,6 @@ model: ollama/deepseek-r1:32b
 ---
 You are the math SME.
 """
-
-
-class FakeClock:
-    def now(self):
-        return datetime(2026, 8, 8, tzinfo=UTC)
 
 
 @pytest.fixture
@@ -55,22 +48,22 @@ def read_lock(root):
 
 
 def test_loader_enumerates_agents_and_skills(library_dir):
-    loader = LibraryLoader()  # SERVAN_LIBRARY_DIR override
+    loader = LibraryLoader()
     assert list(loader.agents()) == ["math-sme"]
     assert list(loader.skills()) == ["react-quality"]
 
 
 def test_sync_installs_agent_with_provenance_model_and_lock(cfg_dir, library_dir, lib_project):
-    SyncService(clock=FakeClock()).sync(lib_project)
+    SyncService(clock=FixedClock()).sync(lib_project)
     installed = (lib_project / ".opencode/agent/math-sme.md").read_text()
     assert "<!-- installed by servan from library:math-sme -->" in installed
-    assert "model: ollama/qwen2.5-coder:7b" in installed          # profile model, not source
+    assert "model: ollama/qwen2.5-coder:7b" in installed
     assert "You are the math SME." in installed
     entry = read_lock(lib_project)["installs"]["agent:math-sme"]
-    assert entry["kind"] == "agent" and entry["date"] == "2026-08-08"
+    assert entry["kind"] == "agent" and entry["date"] == "2026-08-07"
     assert entry["sha256"] == hashlib.sha256(installed.encode()).hexdigest()
     first = (lib_project / ".servan/library.lock.json").read_bytes()
-    SyncService(clock=FakeClock()).sync(lib_project)              # re-run: no rewrite
+    SyncService(clock=FixedClock()).sync(lib_project)
     assert (lib_project / ".servan/library.lock.json").read_bytes() == first
 
 
@@ -84,34 +77,45 @@ def test_extra_agent_without_model_mapping_names_the_fix(cfg_dir, library_dir, t
 
 
 def test_local_edits_preserved_unless_force(cfg_dir, library_dir, lib_project):
-    SyncService(clock=FakeClock()).sync(lib_project)
+    SyncService(clock=FixedClock()).sync(lib_project)
     path = lib_project / ".opencode/agent/math-sme.md"
     original = path.read_text()
     path.write_text(original + "\nlocal tweak\n")
-    SyncService(clock=FakeClock()).sync(lib_project)
-    assert path.read_text().endswith("local tweak\n")              # not clobbered
-    SyncService(clock=FakeClock()).sync(lib_project, force=True)
-    assert path.read_text() == original                           # force restores library
+    SyncService(clock=FixedClock()).sync(lib_project)
+    assert path.read_text().endswith("local tweak\n")
+    SyncService(clock=FixedClock()).sync(lib_project, force=True)
+    assert path.read_text() == original
 
 
 def test_library_source_update_propagates_when_untouched(cfg_dir, library_dir, lib_project):
-    SyncService(clock=FakeClock()).sync(lib_project)
+    SyncService(clock=FixedClock()).sync(lib_project)
     (library_dir / "agents/math-sme.md").write_text(MATH_SME + "\nNew guidance.\n")
-    SyncService(clock=FakeClock()).sync(lib_project)
+    SyncService(clock=FixedClock()).sync(lib_project)
     assert "New guidance." in (lib_project / ".opencode/agent/math-sme.md").read_text()
+
+
+def test_library_update_and_model_change_arrive_together(cfg_dir, library_dir, lib_project):
+    SyncService(clock=FixedClock()).sync(lib_project)
+    (library_dir / "agents/math-sme.md").write_text(MATH_SME + "\nNew guidance.\n")
+    config = lib_project / ".servan.toml"
+    config.write_text(config.read_text().replace("local/small", "local/coder"))
+    SyncService(clock=FixedClock()).sync(lib_project)
+    installed = (lib_project / ".opencode/agent/math-sme.md").read_text()
+    assert "New guidance." in installed and "model: ollama/qwen3-coder:30b" in installed
+    assert not any(a.changed for a in SyncService(clock=FixedClock()).sync(lib_project))
 
 
 def test_foreign_agent_file_is_never_adopted(cfg_dir, library_dir, lib_project):
     path = lib_project / ".opencode/agent/math-sme.md"
     path.write_text("hand-written, no lock entry\n")
-    SyncService(clock=FakeClock()).sync(lib_project)
+    SyncService(clock=FixedClock()).sync(lib_project)
     assert path.read_text() == "hand-written, no lock entry\n"
 
 
 def test_check_mode_reports_drift_and_writes_nothing(cfg_dir, library_dir, lib_project):
-    SyncService(clock=FakeClock()).sync(lib_project)
+    SyncService(clock=FixedClock()).sync(lib_project)
     (library_dir / "agents/math-sme.md").write_text(MATH_SME + "\nNew guidance.\n")
-    results = SyncService(clock=FakeClock()).sync(lib_project, check=True)
+    results = SyncService(clock=FixedClock()).sync(lib_project, check=True)
     drift = [r for r in results if r.path.name == "math-sme.md" and r.changed]
     assert len(drift) == 1 and drift[0].summary.startswith("library agent")
     assert "New guidance." not in (lib_project / ".opencode/agent/math-sme.md").read_text()
@@ -126,23 +130,23 @@ def test_add_is_idempotent_and_validates(library_dir, tmp_path):
     first = (root / ".servan.toml").read_text()
     assert 'extra_agents = ["math-sme"]' in first
     service.add(root, "math-sme")
-    assert (root / ".servan.toml").read_text() == first           # idempotent
+    assert (root / ".servan.toml").read_text() == first
     with pytest.raises(ConfigError, match="unknown library item 'nope'"):
         service.add(root, "nope")
 
 
 def test_remove_deletes_unmodified_install_keeps_modified(cfg_dir, library_dir, lib_project):
     service = LibraryService(LibraryLoader())
-    SyncService(clock=FakeClock()).sync(lib_project)
+    SyncService(clock=FixedClock()).sync(lib_project)
     path = lib_project / ".opencode/agent/math-sme.md"
     path.write_text(path.read_text() + "\nlocal tweak\n")
     service.remove(lib_project, "math-sme")
-    assert path.is_file()                                         # local edits survive
+    assert path.is_file()
     assert 'extra_agents = []' in (lib_project / ".servan.toml").read_text()
     service.add(lib_project, "math-sme")
-    SyncService(clock=FakeClock()).sync(lib_project, force=True)  # overwrite the kept copy
+    SyncService(clock=FixedClock()).sync(lib_project, force=True)
     service.remove(lib_project, "math-sme")
-    assert not path.exists()                                      # unmodified -> deleted
+    assert not path.exists()
     assert "agent:math-sme" not in read_lock(lib_project)["installs"]
 
 

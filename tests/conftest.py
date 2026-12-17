@@ -6,7 +6,8 @@ import pytest
 @pytest.fixture
 def cfg_dir(tmp_path, monkeypatch):
     """Minimal valid three-layer config; SERVAN_CONFIG_DIR points at it."""
-    d = tmp_path / "cfg"; d.mkdir()
+    d = tmp_path / "cfg"
+    d.mkdir()
     (d / "providers.toml").write_text(textwrap.dedent("""\
         schema = 1
         [providers.ollama]

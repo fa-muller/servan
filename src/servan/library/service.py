@@ -1,4 +1,4 @@
-"""LibraryService — the `servan library add|remove|new` use-cases (TOML + file effects)."""
+"""Adds, removes and creates library items."""
 from __future__ import annotations
 
 import json
@@ -7,7 +7,8 @@ import re
 import shutil
 import tomllib
 
-from ..config.errors import ConfigError
+from ..errors import ConfigError
+from ..files import write_text
 from ..logging_setup import get_logger
 from .loader import LibraryLoader
 from .lockfile import LibraryLock, content_hash, folder_hash
@@ -18,17 +19,17 @@ _TEAM_SECTION = re.compile(r"(?ms)^\[team\].*?(?=^\[|\Z)")
 
 AGENT_SKELETON = """\
 ---
-description: TODO — one line: what this role does, and what it must NOT do
+description: TODO, one line on what this role does and what it must not do
 mode: subagent
 model: ollama/CHANGE-ME
 ---
-You are <name>. State your inputs, your outputs, and your hard limits.
+You are {name}. State your inputs, your outputs, and your hard limits.
 """
 
 SKILL_SKELETON = """\
 ---
 name: {name}
-description: TODO — what this skill helps with and when to use it
+description: TODO, what this skill helps with and when to use it
 ---
 # {name}
 
@@ -38,10 +39,10 @@ Instructions, examples, and references for the agent.
 
 def _set_team_list(text: str, key: str, values: list[str]) -> str:
     rendered = f"{key} = [{', '.join(json.dumps(v) for v in values)}]"
+    if text and not text.endswith("\n"):
+        text += "\n"
     section = _TEAM_SECTION.search(text)
     if section is None:
-        if text and not text.endswith("\n"):
-            text += "\n"
         return f"{text}\n[team]\n{rendered}\n" if text else f"[team]\n{rendered}\n"
     body = section.group(0)
     line = re.search(rf"(?ms)^{key}\s*=\s*\[[^\]]*\]", body)
@@ -63,11 +64,11 @@ class LibraryService:
 
     def add(self, root: pathlib.Path, name: str) -> str:
         if name in self._loader.agents():
-            key, hint = "extra_agents", f' it needs a model: [roles] {name} = "<alias>"'
+            key, hint = "extra_agents", f' once it has a model: [roles] {name} = "<alias>"'
         elif name in self._loader.skills():
             key, hint = "skills", ""
         else:
-            raise ConfigError(f"unknown library item '{name}' — "
+            raise ConfigError(f"unknown library item '{name}', "
                               f"agents: {', '.join(self._loader.agents()) or 'none'}; "
                               f"skills: {', '.join(self._loader.skills()) or 'none'}")
         path = root / ".servan.toml"
@@ -75,10 +76,9 @@ class LibraryService:
         values = _team_values(text, key)
         if name in values:
             return f"library item {name} already in [team] {key}"
-        path.write_text(_set_team_list(text, key, sorted([*values, name])),
-                        encoding="utf-8")
+        write_text(path, _set_team_list(text, key, sorted([*values, name])))
         _log.info("added library item '%s' to [team] %s in %s", name, key, path)
-        return f"added {name} to [team] {key} — installs on next sync{';' + hint if hint else '.'}"
+        return f"added {name} to [team] {key}; `servan sync` installs it{hint}"
 
     def remove(self, root: pathlib.Path, name: str) -> str:
         path = root / ".servan.toml"
@@ -87,8 +87,8 @@ class LibraryService:
                    None)
         if key is None:
             raise ConfigError(f"library item '{name}' is not in [team] extra_agents or skills")
-        path.write_text(_set_team_list(text, key, [v for v in _team_values(text, key)
-                                                   if v != name]), encoding="utf-8")
+        remaining = [value for value in _team_values(text, key) if value != name]
+        write_text(path, _set_team_list(text, key, remaining))
         note = self._uninstall(root, name, "agent" if key == "extra_agents" else "skill")
         _log.info("removed library item '%s' from %s (%s)", name, path, note)
         return f"removed {name} from [team] {key}; {note}"
@@ -97,8 +97,7 @@ class LibraryService:
         path = self._loader.library_dir / "agents" / f"{name}.md"
         if path.exists():
             raise ConfigError(f"library agent '{name}' already exists: {path}")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(AGENT_SKELETON, encoding="utf-8")
+        write_text(path, AGENT_SKELETON.format(name=name))
         _log.info("scaffolded library agent %s", path)
         return path
 
@@ -106,15 +105,13 @@ class LibraryService:
         path = self._loader.library_dir / "skills" / name / "SKILL.md"
         if path.exists():
             raise ConfigError(f"library skill '{name}' already exists: {path.parent}")
-        path.parent.mkdir(parents=True, exist_ok=True)
-        path.write_text(SKILL_SKELETON.format(name=name), encoding="utf-8")
+        write_text(path, SKILL_SKELETON.format(name=name))
         _log.info("scaffolded library skill %s", path.parent)
         return path
 
     def import_claude(self, source: pathlib.Path) -> pathlib.Path:
-        """Copy a Claude Code skill folder into the library, unchanged."""
         if not (source / "SKILL.md").is_file():
-            raise ConfigError(f"no SKILL.md in {source} — not a skill folder")
+            raise ConfigError(f"no SKILL.md in {source}, so it is not a skill folder")
         target = self._loader.library_dir / "skills" / source.name
         if target.exists():
             raise ConfigError(

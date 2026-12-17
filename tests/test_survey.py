@@ -1,26 +1,17 @@
-"""S-20 `servan survey` — deterministic repo inventory: tree (depth<=3, gitignore-aware),
-LOC by extension, manifests + top-level deps, entry points, test layout, git stats,
-TODO/FIXME counts, 10 largest files; re-run differs only in the timestamp line."""
+"""Taking inventory of a repository."""
 import json
 import pathlib
 import time
-from datetime import datetime
+from datetime import UTC, datetime
 
 import pytest
+from fakes import FixedClock
 from typer.testing import CliRunner
 
 from servan.cli.app import app
 from servan.errors import ProcessError
 from servan.infrastructure import SubprocessRunner
 from servan.survey import SurveyCollector, SurveyReport
-
-
-class FakeClock:
-    def __init__(self, stamp="2026-08-08T12:00:00+00:00"):
-        self._stamp = stamp
-
-    def now(self):
-        return datetime.fromisoformat(self._stamp)
 
 
 class FakeRunner:
@@ -32,15 +23,13 @@ class FakeRunner:
 
     def run(self, *argv: str, cwd: pathlib.Path | None = None) -> str:
         if argv[:2] == ("git", "ls-files"):
-            return self._files
+            return self._files.replace("\n", "\0")
         if not self._git_stats:
             raise ProcessError("git: no commits yet")
-        if argv[1] == "rev-list":
-            return "42\n"
         if argv[1] == "log" and "--format=%ae" in argv:
             return "a@x.dev\nb@y.dev\na@x.dev\n"
         if argv[1] == "log":
-            return "\nsrc/a.py\nsrc/b.py\n\nsrc/a.py\n"
+            return "src/a.py\0src/b.py\0src/a.py\0"
         raise ProcessError(f"unexpected argv: {argv}")
 
 
@@ -49,7 +38,7 @@ def repo(tmp_path):
     root = tmp_path / "repo"
     (root / "src/pkg").mkdir(parents=True)
     (root / "tests").mkdir()
-    (root / ".venv/junk").mkdir(parents=True)          # fallback walker must skip this
+    (root / ".venv/junk").mkdir(parents=True)
     (root / "src/pkg/__init__.py").write_text("")
     (root / "src/pkg/__main__.py").write_text("print('hi')\n")
     (root / "src/pkg/core.py").write_text("# TODO: rethink\n" * 3 + "# FIXME: bug\n")
@@ -68,7 +57,7 @@ def repo(tmp_path):
 
 
 def collect(root, runner):
-    return SurveyCollector(runner, FakeClock()).collect(root)
+    return SurveyCollector(runner, FixedClock()).collect(root)
 
 
 def test_collects_every_section_without_git(repo):
@@ -76,16 +65,15 @@ def test_collects_every_section_without_git(repo):
                         "tests/conftest.py\ntests/test_core.py\nREADME.md\nbig.bin\n"
                         "pyproject.toml\npackage.json\n", git_stats=False)
     report = collect(repo, runner)
-    assert report.git is None                                   # no history: still works
+    assert report.git is None
     assert "src/pkg/core.py" in report.file_tree
     assert all(len(pathlib.PurePosixPath(p).parts) <= 3 for p in report.file_tree)
-    assert report.loc_by_extension[".py"] == 7                  # 3 TODO + 1 FIXME + test + main
+    assert report.loc_by_extension[".py"] == 7
     assert report.manifests["pyproject.toml"] == ["pydantic", "typer"]
     assert report.manifests["package.json"] == ["react", "vitest"]
     assert any("repo" in e and "pyproject.toml" in e for e in report.entry_points)
     assert any("__main__.py" in e for e in report.entry_points)
-    assert "dist/index.js" in report.entry_points[0] or any(
-        "dist/index.js" in e for e in report.entry_points)
+    assert any("dist/index.js" in e for e in report.entry_points)
     assert report.test_dirs == ["tests"] and report.test_files == 1
     assert report.todos == 3 and report.fixmes == 1
     assert report.marker_files == {"src/pkg/core.py": 4}
@@ -117,31 +105,52 @@ def test_manifest_parsers_cover_requirements_cargo_go(repo):
     assert report.manifests["go.mod"] == ["github.com/a/b", "github.com/c/d"]
 
 
+@pytest.mark.parametrize(("name", "text"), [
+    ("package.json", "{ // comment\n}"), ("package.json", "[]"),
+    ("pyproject.toml", "not toml"), ("Cargo.toml", "= broken")])
+def test_broken_manifest_does_not_stop_the_survey(repo, name, text):
+    (repo / name).write_text(text)
+    report = collect(repo, FakeRunner(f"{name}\n", git_stats=False))
+    assert report.manifests[name] == ["(could not be parsed)"]
+
+
+def test_survey_of_a_dirty_repo_with_unusual_names(tmp_path):
+    git = SubprocessRunner()
+    git.run("git", "init", cwd=tmp_path)
+    (tmp_path / "gone.py").write_text("x\n")
+    (tmp_path / "café notes.md").write_text("x\n")
+    git.run("git", "add", "-A", cwd=tmp_path)
+    (tmp_path / "gone.py").unlink()
+    report = collect(tmp_path, git)
+    assert report.file_tree == ["café notes.md"]
+    assert report.git is None
+
+
 def test_git_stats_parsed_and_capped(repo):
     (repo / "src/a.py").write_text("a\n")
     (repo / "src/b.py").write_text("b\n")
     report = collect(repo, FakeRunner("src/a.py\nsrc/b.py\n"))
     assert report.git is not None
-    assert report.git.commits == 42 and report.git.contributors == 2
-    assert report.git.top_changed == ["src/a.py", "src/b.py"]     # count desc, then name
+    assert report.git.commits == 3 and report.git.contributors == 2
+    assert report.git.top_changed == ["src/a.py", "src/b.py"]
 
 
 def test_rerun_differs_only_in_timestamp(repo, tmp_path):
     runner = FakeRunner("src/pkg/core.py\n", git_stats=False)
-    collector = SurveyCollector(runner, FakeClock())
+    collector = SurveyCollector(runner, FixedClock())
     report = collector.collect(repo)
     out = tmp_path / "out"
     collector.write(report, out)
     md1 = (out / "inventory.md").read_text()
     json1 = (out / "inventory.json").read_bytes()
-    later = SurveyCollector(runner, FakeClock("2026-08-09T09:30:00+00:00"))
+    later = SurveyCollector(runner, FixedClock(datetime(2026, 8, 9, 9, 30, tzinfo=UTC)))
     later.write(later.collect(repo), out)
     md2 = (out / "inventory.md").read_text()
     assert md1 != md2
-    assert [l for l in md1.splitlines() if l not in md2.splitlines()] == \
-        ["_Generated: 2026-08-08T12:00:00+00:00_"]                # the single timestamp line
-    assert (out / "inventory.json").read_bytes() == json1         # JSON fully deterministic
-    SurveyReport.model_validate_json(json1)                       # round-trips the model
+    assert [line for line in md1.splitlines() if line not in md2.splitlines()] == \
+        ["_Generated: 2026-08-07T08:57:00+00:00_"]
+    assert (out / "inventory.json").read_bytes() == json1
+    SurveyReport.model_validate_json(json1)
 
 
 def test_cli_writes_both_files(repo):
@@ -154,7 +163,7 @@ def test_cli_writes_both_files(repo):
 def test_runs_on_servan_itself_under_5_seconds():
     root = pathlib.Path(__file__).resolve().parents[1]
     start = time.monotonic()
-    report = SurveyCollector(SubprocessRunner(), FakeClock()).collect(root)
+    report = SurveyCollector(SubprocessRunner(), FixedClock()).collect(root)
     assert time.monotonic() - start < 5
     assert "pyproject.toml" in report.manifests
     assert report.git is not None and report.git.commits > 0

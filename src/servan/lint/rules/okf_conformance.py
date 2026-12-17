@@ -1,4 +1,4 @@
-"""Rule: OKF conformance — frontmatter exists with a non-empty `type` (the spec's only MUST)."""
+"""Every page has frontmatter with a `type`, the one field OKF requires."""
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -17,6 +17,6 @@ class OkfConformanceRule(LintRule):
             if page.frontmatter is None or not page.frontmatter.type.strip():
                 findings.append(Finding(
                     self.name, page.path,
-                    "missing or invalid frontmatter — OKF v0.1 requires a non-empty `type`",
+                    "missing or invalid frontmatter: OKF v0.1 requires a non-empty `type`",
                     Severity.ERROR))
         return findings

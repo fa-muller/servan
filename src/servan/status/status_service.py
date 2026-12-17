@@ -1,14 +1,17 @@
-"""StatusService — ledger -> wiki/status.md (S-04) or a JSON snapshot (S-09).
-Depends on the TaskLedger ABC only."""
+"""Publishes the task ledger as a wiki page or as JSON."""
 from __future__ import annotations
 
 import pathlib
+from collections.abc import Iterable
+from datetime import UTC, datetime
 
 from ..abstractions import Clock
+from ..files import write_text
 from ..ledger.base import TaskLedger, TaskRecord, TaskStatus
 from .snapshot import Section, StatusSnapshot
 
-_SECTION_LIMIT = 20  # backlog + recently-closed are capped, mirroring tools/wiki-status.sh
+SECTION_LIMIT = 20
+BACKLOG_PRIORITY = 4
 
 
 class StatusService:
@@ -17,21 +20,19 @@ class StatusService:
         self._clock = clock
 
     def collect(self) -> StatusSnapshot:
-        """Probe the ledger, then gather the four views (id-sorted, capped)."""
-        self._ledger.probe()
+        tasks = self._ledger.tasks()
+        closed = [task for task in tasks if task.status == TaskStatus.CLOSED]
+        pending = [task for task in tasks if task.status != TaskStatus.CLOSED]
         return StatusSnapshot(generated=self._clock.now(), sections=(
-            Section("backlog", "Backlog (p4)", self._cap(self._ledger.list(priority=4))),
-            Section("ready", "Ready", self._cap(self._ledger.ready())),
+            Section("backlog", "Backlog (p4)",
+                    _by_priority(t for t in pending if t.priority == BACKLOG_PRIORITY)),
+            Section("ready", "Ready", _by_priority(self._ledger.ready())),
             Section("in_flight", "In flight",
-                    self._cap(self._ledger.list(status=TaskStatus.IN_PROGRESS))),
-            # tail: highest ids proxy most recent (TaskRecord has no closed-at field)
-            Section("closed", "Recently closed",
-                    self._cap(self._ledger.list(status=TaskStatus.CLOSED), tail=True)),
+                    _by_priority(t for t in pending if t.status == TaskStatus.IN_PROGRESS)),
+            Section("closed", "Recently closed", _latest_closed(closed)),
         ))
 
     def write(self, root: pathlib.Path) -> pathlib.Path:
-        """Render the snapshot into wiki/status.md (fenced, deterministic ordering;
-        the only servan output allowed a timestamp)."""
         snapshot = self.collect()
         lines = [
             "---",
@@ -43,25 +44,30 @@ class StatusService:
             "",
             "# Status",
             "",
-            f"_generated {snapshot.generated:%Y-%m-%d %H:%M UTC} from `bd` — do not edit_",
+            f"_generated {snapshot.generated:%Y-%m-%d %H:%M UTC} from `bd`, do not edit_",
             "",
         ]
         for section in snapshot.sections:
             lines += [f"## {section.title}", "", "```"]
-            lines += [self._line(record) for record in section.records]
+            lines += [_line(record) for record in section.records]
             lines += ["```", ""]
         target = root / "wiki" / "status.md"
-        target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_text("\n".join(lines))
+        write_text(target, "\n".join(lines))
         return target
 
-    @staticmethod
-    def _cap(records: list[TaskRecord], *, tail: bool = False) -> tuple[TaskRecord, ...]:
-        ordered = sorted(records, key=lambda record: record.id)
-        capped = ordered[-_SECTION_LIMIT:] if tail else ordered[:_SECTION_LIMIT]
-        return tuple(capped)
 
-    @staticmethod
-    def _line(record: TaskRecord) -> str:
-        priority = f"p{record.priority}" if record.priority is not None else "p-"
-        return f"{record.id}  {priority}  {record.status}  {record.title}".rstrip()
+def _by_priority(records: Iterable[TaskRecord]) -> tuple[TaskRecord, ...]:
+    def key(record: TaskRecord) -> tuple[int, str]:
+        return (BACKLOG_PRIORITY if record.priority is None else record.priority, record.id)
+    return tuple(sorted(records, key=key)[:SECTION_LIMIT])
+
+
+def _latest_closed(records: Iterable[TaskRecord]) -> tuple[TaskRecord, ...]:
+    def key(record: TaskRecord) -> tuple[datetime, str]:
+        return (record.closed_at or datetime.min.replace(tzinfo=UTC), record.id)
+    return tuple(sorted(records, key=key, reverse=True)[:SECTION_LIMIT])
+
+
+def _line(record: TaskRecord) -> str:
+    priority = "p-" if record.priority is None else f"p{record.priority}"
+    return f"{record.id}  {priority}  {record.status}  {record.title}".rstrip()

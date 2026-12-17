@@ -1,128 +1,102 @@
-"""S-04 `servan status` — acceptance: fenced sections, graceful "bd not installed"
-(exit 2 + install hint), flag-compat probe for bd status names."""
+"""The ledger as a wiki page and as JSON."""
 import importlib
 import json
-import shutil
-import subprocess
-from datetime import UTC, datetime
+from datetime import UTC, datetime, timedelta
 
 import pytest
+from fakes import FakeLedger, FixedClock
 from typer.testing import CliRunner
 
 from servan.cli.app import app
-from servan.ledger import BeadsLedger, LedgerError, TaskLedger, TaskRecord, TaskStatus
+from servan.errors import MissingToolError, ProcessError
+from servan.ledger import BeadsLedger, LedgerError, TaskRecord
 from servan.status import StatusService
 
-
-class FakeLedger(TaskLedger):
-    def __init__(self) -> None:
-        self.probed = False
-
-    def probe(self) -> None:
-        self.probed = True
-
-    def ready(self) -> list[TaskRecord]:
-        return [
-            TaskRecord(id="bd-b2", status="open", priority=2, title="Ready two"),
-            TaskRecord(id="bd-a1", status="open", priority=1, title="Ready one"),
-        ]
-
-    def list(self, status=None, priority=None) -> list[TaskRecord]:
-        if priority == 4:
-            return [TaskRecord(id="bd-c3", status="open", priority=4, title="Someday")]
-        if status is TaskStatus.IN_PROGRESS:
-            return [TaskRecord(id="bd-d4", status="in_progress", priority=1, title="WIP")]
-        if status is TaskStatus.CLOSED:
-            return [TaskRecord(id="bd-e5", status="closed", priority=1, title="Done")]
-        return []
-
-    def claim(self, task_id: str) -> None: ...
-    def close(self, task_id: str, reason: str) -> None: ...
-    def annotate(self, task_id: str, note: str) -> None: ...
+READY = [TaskRecord(id="bd-b2", status="open", priority=2, title="Ready two"),
+         TaskRecord(id="bd-a1", status="open", priority=1, title="Ready one")]
+TASKS = [*READY,
+         TaskRecord(id="bd-c3", status="open", priority=4, title="Someday"),
+         TaskRecord(id="bd-d4", status="in_progress", priority=1, title="WIP"),
+         TaskRecord(id="bd-e5", status="closed", priority=4, title="Done")]
 
 
-class FixedClock:
-    def now(self) -> datetime:
-        return datetime(2026, 8, 7, 8, 57, tzinfo=UTC)
+class BdOutput:
+    """A runner that answers every bd command with the same text or error."""
+
+    def __init__(self, answer):
+        self._answer = answer
+        self.commands = []
+
+    def run(self, *argv, cwd=None):
+        self.commands.append(argv)
+        if isinstance(self._answer, Exception):
+            raise self._answer
+        return self._answer
 
 
-@pytest.fixture
-def ledger():
-    return FakeLedger()
-
-
-def test_writes_fenced_sections(tmp_path, ledger):
-    target = StatusService(ledger, FixedClock()).write(tmp_path)
+def test_writes_fenced_sections(tmp_path):
+    target = StatusService(FakeLedger(TASKS, READY), FixedClock()).write(tmp_path)
     assert target == tmp_path / "wiki" / "status.md"
-    text = target.read_text()
-    assert ledger.probed                      # flag-compat probe runs first
-    assert "_generated 2026-08-07 08:57 UTC" in text
+    text = target.read_text(encoding="utf-8")
     assert text.startswith("---\ntype: status\ntitle: Status\n"
-                           "timestamp: 2026-08-07\nstatus: current\n---")  # OKF frontmatter (S-12)
-    for header in ("## Backlog (p4)", "## Ready", "## In flight", "## Recently closed"):
-        assert f"{header}\n\n```" in text     # every section is fenced
-    assert text.count("```") == 8             # four opened + four closed
-    assert text.index("bd-a1") < text.index("bd-b2")   # deterministic id ordering
-    assert "bd-c3  p4  open  Someday" in text
-    assert "bd-e5  p1  closed  Done" in text
+                           "timestamp: 2026-08-07\nstatus: current\n---")
+    assert "_generated 2026-08-07 08:57 UTC" in text
+    backlog, ready, in_flight, closed = text.split("\n## ")[1:]
+    assert backlog == "Backlog (p4)\n\n```\nbd-c3  p4  open  Someday\n```\n"
+    assert ready.index("bd-a1") < ready.index("bd-b2")
+    assert "bd-d4  p1  in_progress  WIP" in in_flight
+    assert "bd-e5  p4  closed  Done" in closed
 
 
 def test_empty_sections_still_fenced(tmp_path):
-    class EmptyLedger(FakeLedger):
-        def ready(self): return []
-        def list(self, status=None, priority=None): return []
-    text = StatusService(EmptyLedger(), FixedClock()).write(tmp_path).read_text()
+    text = StatusService(FakeLedger(), FixedClock()).write(tmp_path).read_text(encoding="utf-8")
     assert text.count("```") == 8
     assert "## Ready\n\n```\n```" in text
 
 
-def test_recently_closed_keeps_highest_ids(tmp_path):
-    class ManyClosed(FakeLedger):
-        def ready(self): return []
-        def list(self, status=None, priority=None):
-            if status is TaskStatus.CLOSED:
-                return [TaskRecord(id=f"bd-{i:02d}", status="closed", priority=1, title=f"t{i}")
-                        for i in range(25)]
-            return []
-    text = StatusService(ManyClosed(), FixedClock()).write(tmp_path).read_text()
-    closed = text.split("## Recently closed")[1]
-    assert "bd-24" in closed and "bd-05" in closed
-    assert "bd-04" not in closed                  # capped at 20, tail kept
+def test_recently_closed_goes_by_date_not_by_id(tmp_path):
+    start = datetime(2026, 8, 1, tzinfo=UTC)
+    tasks = [TaskRecord(id=f"bd-{99 - day}", status="closed", closed_at=start + timedelta(day))
+             for day in range(25)]
+    snapshot = StatusService(FakeLedger(tasks), FixedClock()).collect()
+    closed = [record.id for record in snapshot.sections[-1].records]
+    assert len(closed) == 20
+    assert closed[0] == "bd-75" and "bd-99" not in closed
 
 
-def test_bd_not_installed_is_graceful(tmp_path, monkeypatch):
-    class MissingBd(FakeLedger):
-        def probe(self):
-            raise LedgerError("`bd` not found — install Beads (github.com/gastownhall/beads)")
-    monkeypatch.setattr(importlib.import_module("servan.cli.app"),
-                        "BeadsLedger", lambda root: MissingBd())
+def test_bd_not_installed_exits_2_and_writes_nothing(tmp_path, monkeypatch):
+    monkeypatch.setattr(importlib.import_module("servan.cli.app"), "SubprocessRunner",
+                        lambda: BdOutput(MissingToolError("`bd` not found on PATH")))
     result = CliRunner().invoke(app, ["status", "--project", str(tmp_path)])
     assert result.exit_code == 2
     assert "install Beads" in result.output
-    assert not (tmp_path / "wiki" / "status.md").exists()   # no partial writes
+    assert not (tmp_path / "wiki").exists()
 
 
 def test_json_output_for_dashboards(tmp_path, monkeypatch):
     cli = importlib.import_module("servan.cli.app")
-    monkeypatch.setattr(cli, "BeadsLedger", lambda root: FakeLedger())
+    monkeypatch.setattr(cli, "BeadsLedger", lambda root, runner: FakeLedger(TASKS, READY))
     monkeypatch.setattr(cli, "SystemClock", FixedClock)
     result = CliRunner().invoke(app, ["status", "-p", str(tmp_path), "--json"])
     assert result.exit_code == 0, result.output
     data = json.loads(result.output)
     assert data["generated"] == "2026-08-07T08:57:00+00:00"
     assert list(data["sections"]) == ["backlog", "ready", "in_flight", "closed"]
-    ready = data["sections"]["ready"]
-    assert [r["id"] for r in ready] == ["bd-a1", "bd-b2"]     # deterministic ordering
-    assert ready[0] == {"id": "bd-a1", "title": "Ready one", "status": "open", "priority": 1}
-    assert not (tmp_path / "wiki" / "status.md").exists()     # --json is side-effect free
+    assert data["sections"]["ready"][0] == {
+        "id": "bd-a1", "title": "Ready one", "status": "open", "priority": 1}
+    assert not (tmp_path / "wiki").exists()
 
 
-def test_probe_detects_status_flag_drift(tmp_path, monkeypatch):
-    monkeypatch.setattr(shutil, "which", lambda exe: "bd")  # pretend bd is installed
+def test_ledger_asks_bd_for_every_task(tmp_path):
+    runner = BdOutput('[{"id": "x-1", "title": "naïve → retry", "status": "closed",'
+                      ' "closed_at": "2026-08-07T17:54:20Z", "new_bd_field": 1}]')
+    (task,) = BeadsLedger(tmp_path, runner).tasks()
+    assert task.title == "naïve → retry" and task.closed_at.year == 2026
+    assert runner.commands == [("bd", "list", "--all", "--limit", "0", "--json")]
 
-    def fake_run(argv, **kwargs):
-        return subprocess.CompletedProcess(argv, 1, "", 'Error: invalid status "in_progress"')
 
-    monkeypatch.setattr(subprocess, "run", fake_run)
-    with pytest.raises(LedgerError, match="flag drift"):
-        BeadsLedger(tmp_path).probe()
+@pytest.mark.parametrize("answer", ["not json", '{"unexpected": true}',
+                                    ProcessError("unknown flag: --all")])
+def test_unusable_bd_answers_are_ledger_errors(tmp_path, answer):
+    with pytest.raises(LedgerError):
+        BeadsLedger(tmp_path, BdOutput(answer)).tasks()

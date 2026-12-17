@@ -1,28 +1,33 @@
-"""S-23 template + docs wiring — template AGENTS.md references STANDARDS.md + the skills
-mechanism; template .servan.toml carries commented standards/[team] examples and still
-validates; examples/standards + examples/library stay loadable (shipped starting points)."""
+"""Template, examples and README stay usable."""
 import importlib.resources
 import pathlib
+import re
 import tomllib
 
-from servan.config import ProjectConfig, StandardsLoader
+import pytest
+import typer.main
+
+from servan.cli import app
+from servan.config import ConfigLoader, ProjectConfig, StandardsLoader
 from servan.library import LibraryLoader
+from servan.team import TeamResolver
 
 TEMPLATE = importlib.resources.files("servan").joinpath("template")
-EXAMPLES = pathlib.Path(__file__).resolve().parents[1] / "examples"
+REPO = pathlib.Path(__file__).resolve().parents[1]
+EXAMPLES = REPO / "examples"
 
 
 def test_template_agents_md_references_standards_and_skills():
     text = TEMPLATE.joinpath("AGENTS.md").read_text(encoding="utf-8")
     assert "STANDARDS.md" in text
     assert ".opencode/skills" in text
-    assert ".claude/skills" in text                      # third-party compatibility note
+    assert ".claude/skills" in text
 
 
 def test_template_servan_toml_validates_with_commented_examples():
     raw = TEMPLATE.joinpath(".servan.toml").read_bytes()
     text = raw.decode()
-    assert "# standards = [" in text                     # commented opt-in example
+    assert "# standards = [" in text
     assert "# [team]" in text and "# extra_agents" in text and "# skills" in text
     config = ProjectConfig.model_validate(tomllib.loads(text))
     assert config.standards == () and config.team.extra_agents == ()
@@ -32,7 +37,7 @@ def test_examples_standards_all_load():
     loader = StandardsLoader(EXAMPLES / "standards")
     assert loader.available() == ["base", "python", "react-typescript"]
     for name in loader.available():
-        merged = loader.load(name)                       # extends resolve, no cycles
+        merged = loader.load(name)
         assert merged.sections, name
 
 
@@ -41,19 +46,31 @@ def test_examples_library_seeds_are_valid():
     assert "math-sme" in loader.agents()
     assert "react-quality" in loader.skills()
     source = loader.agent_source("math-sme")
-    assert "\nmodel:" in source                            # sync requires a model: line
+    assert "\nmodel:" in source
     assert "name: react-quality" in loader.skills()["react-quality"].read_text()
 
 
-def test_readme_documents_v05_commands_and_walkthroughs():
-    readme = (pathlib.Path(__file__).resolve().parents[1] / "README.md").read_text()
-    for command in ("servan init", "servan survey", "servan standards",
-                    "servan check", "servan library"):
-        assert command in readme, command
-    assert "--dry-run" in readme                           # brownfield walkthrough
-    assert "@product" in readme                            # greenfield interview walkthrough
-    assert ".claude/skills" in readme                      # skills compatibility note
-    assert "## How it works" in readme                     # agent roster + the loop
-    assert "## Where you interact" in readme              # human/servan touchpoints
-    assert "## Scenarios" in readme and "@surveyor" in readme
-    assert "git config --unset core.hooksPath" in readme   # leave-no-trace removal
+def test_example_config_resolves_every_shipped_role():
+    config = ConfigLoader(EXAMPLES / "config").load_global()
+    roles = {path.name.removesuffix(".md")
+             for path in TEMPLATE.joinpath(".opencode/agent").iterdir()}
+    for profile in config.profiles:
+        team = TeamResolver(config).resolve(ProjectConfig(profile=profile))
+        assert roles <= team.keys(), profile
+
+
+def test_readme_lists_every_command():
+    readme = (REPO / "README.md").read_text(encoding="utf-8")
+    for command in typer.main.get_command(app).commands:
+        assert f"`servan {command}" in readme, command
+
+
+@pytest.mark.parametrize("page", [
+    "README.md", "CLAUDE.md", "CHANGELOG.md",
+    *(f"docs/{path.name}" for path in (REPO / "docs").glob("*.md"))])
+def test_links_between_documents_resolve(page):
+    path = REPO / page
+    targets = re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", path.read_text(encoding="utf-8"))
+    missing = [target for target in targets
+               if "://" not in target and not (path.parent / target).exists()]
+    assert missing == []

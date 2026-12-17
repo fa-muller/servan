@@ -1,10 +1,9 @@
-"""S-19 `servan init` — non-destructive brownfield scaffold: copies only missing template
-files, AGENTS.md -> AGENTS.servan.md, .gitignore marker-append, bd init when absent,
-core.hooksPath, --dry-run/--scan; idempotent; refuses non-git repos."""
-import pathlib
-from datetime import UTC, datetime
+"""Adding servan to an existing repository."""
+
+import json
 
 import pytest
+from fakes import FixedClock
 from typer.testing import CliRunner
 
 from servan.cli.app import app
@@ -15,30 +14,27 @@ from servan.survey import SurveyCollector
 TEMPLATE_FILES = PackagedTemplateSource().read_files()
 
 
-class FakeClock:
-    def now(self):
-        return datetime(2026, 8, 8, tzinfo=UTC)
+class FakeGit:
+    """Remembers core.hooksPath, and lets `bd init` overwrite it as the real one does."""
 
+    def __init__(self, hooks_path=None):
+        self.calls = []
+        self.hooks_path = hooks_path
 
-class FakeRunner:
-    """Records calls; git config hooksPath behaves like real git (unset -> error)."""
-
-    def __init__(self, hookspath: str | None = None):
-        self.calls: list[tuple[str, ...]] = []
-        self._hookspath = hookspath
-
-    def run(self, *argv: str, cwd: pathlib.Path | None = None) -> str:
+    def run(self, *argv, cwd=None):
         self.calls.append(argv)
-        if argv[:2] == ("git", "config") and len(argv) == 3:      # read
-            if self._hookspath is None:
-                raise ProcessError("unset")
-            return self._hookspath
-        if argv[:2] == ("git", "config"):                         # write
-            self._hookspath = argv[3] + "\n"
-            return ""
-        if argv[0] == "bd":
-            return ""
-        raise ProcessError(f"unexpected argv: {argv}")            # -> survey walk fallback
+        match argv:
+            case ("git", "config", "core.hooksPath"):
+                if self.hooks_path is None:
+                    raise ProcessError("unset")
+                return self.hooks_path + "\n"
+            case ("git", "config", "core.hooksPath", value):
+                self.hooks_path = value
+                return ""
+            case ("bd", "init", "--skip-agents"):
+                self.hooks_path = ".beads/hooks"
+                return ""
+        raise ProcessError(f"unexpected command: {argv}")
 
 
 @pytest.fixture
@@ -54,7 +50,7 @@ def repo(tmp_path):
 
 def service(runner):
     return InitService(PackagedTemplateSource(), runner,
-                       SurveyCollector(runner, FakeClock()))
+                       SurveyCollector(runner, FixedClock()))
 
 
 def lines(plan):
@@ -65,21 +61,21 @@ def test_refuses_when_not_a_git_repo(tmp_path):
     plain = tmp_path / "plain"
     plain.mkdir()
     with pytest.raises(ScaffoldError, match="git init"):
-        service(FakeRunner()).plan(plain)
+        service(FakeGit()).plan(plain)
     result = CliRunner().invoke(app, ["init", "-p", str(plain)])
     assert result.exit_code == 2
 
 
 def test_copies_only_missing_and_never_overwrites(repo):
-    runner = FakeRunner()
+    runner = FakeGit()
     plan = service(runner).apply(repo)
     assert (repo / "AGENTS.md").read_text() == "# our own agent rules\n"
-    assert ("bd", "init", "--skip-agents") in runner.calls  # bd would edit AGENTS.md
+    assert ("bd", "init", "--skip-agents") in runner.calls
     assert (repo / "AGENTS.servan.md").read_bytes() == TEMPLATE_FILES["AGENTS.md"]
     gitignore = (repo / ".gitignore").read_text()
     assert gitignore.startswith("*.pyc\n") and "# --- servan ---" in gitignore
-    template_lines = [l for l in TEMPLATE_FILES[".gitignore"].decode().splitlines()
-                      if l.strip() and not l.startswith("#")]
+    template_lines = [line for line in TEMPLATE_FILES[".gitignore"].decode().splitlines()
+                      if line.strip() and not line.startswith("#")]
     assert all(line in gitignore.splitlines() for line in template_lines)
     assert (repo / "wiki/index.md").is_file() and (repo / ".servan.toml").is_file()
     assert (repo / ".githooks/pre-commit").is_file()
@@ -88,43 +84,52 @@ def test_copies_only_missing_and_never_overwrites(repo):
 
 
 def test_second_run_changes_nothing(repo):
-    runner = FakeRunner()
+    runner = FakeGit()
     service(runner).apply(repo)
-    (repo / ".beads").mkdir()                                # bd init's real effect
+    (repo / ".beads").mkdir()
     snapshot = {p.relative_to(repo): p.read_bytes()
                 for p in repo.rglob("*") if p.is_file()}
     calls_before = len(runner.calls)
     plan = service(runner).apply(repo)
     assert all(a.kind == "keep" for a in plan)
-    assert len(runner.calls) == calls_before + 1             # only the hooksPath read
+    assert len(runner.calls) == calls_before + 1
     assert {p.relative_to(repo): p.read_bytes()
             for p in repo.rglob("*") if p.is_file()} == snapshot
 
 
 def test_dry_run_writes_nothing_and_matches_real_report(repo):
-    dry = lines(service(FakeRunner()).plan(repo))
+    dry = lines(service(FakeGit()).plan(repo))
     assert not (repo / "AGENTS.servan.md").exists()
     assert not (repo / "wiki").exists()
-    real = lines(service(FakeRunner()).apply(repo))
+    real = lines(service(FakeGit()).apply(repo))
     assert dry == real
 
 
 def test_bd_init_skipped_when_beads_exist(repo):
     (repo / ".beads").mkdir()
-    runner = FakeRunner()
+    runner = FakeGit()
     service(runner).apply(repo)
     assert all(argv[0] != "bd" for argv in runner.calls)
 
 
-def test_existing_hookspath_is_kept(repo):
-    runner = FakeRunner(hookspath="custom-hooks\n")
-    plan = service(runner).apply(repo)
-    assert not any(len(argv) == 4 for argv in runner.calls)  # never overwritten
-    assert any("custom-hooks" in a.detail for a in plan)
+@pytest.mark.parametrize(("before", "after"), [(None, ".githooks"), ("custom", "custom")])
+def test_bd_init_does_not_get_to_keep_the_hooks(repo, before, after):
+    git = FakeGit(before)
+    service(git).apply(repo)
+    assert git.hooks_path == after
+
+
+def test_gitignore_keeps_its_line_endings(repo):
+    (repo / ".gitignore").write_bytes(b"*.pyc\r\nbuild/")
+    service(FakeGit()).apply(repo)
+    content = (repo / ".gitignore").read_bytes()
+    assert content.startswith(b"*.pyc\r\nbuild/\r\n\r\n# --- servan ---\r\n")
+    assert b"\n" not in content.replace(b"\r\n", b"")
 
 
 def test_scan_also_runs_survey(repo):
-    plan = service(FakeRunner()).apply(repo, scan=True)
+    plan = service(FakeGit()).apply(repo, scan=True)
     assert (repo / "raw/survey/inventory.md").is_file()
-    assert (repo / "raw/survey/inventory.json").is_file()
+    inventory = json.loads((repo / "raw/survey/inventory.json").read_text(encoding="utf-8"))
+    assert inventory["file_tree"] == [".gitignore", "AGENTS.md", "src/app.py"]
     assert any("survey" in a.path for a in plan)

@@ -1,4 +1,4 @@
-"""Prompt builders shared by the voter backends. Deterministic, no model state."""
+"""Prompts shared by the voter backends."""
 from __future__ import annotations
 
 Messages = list[dict[str, str]]

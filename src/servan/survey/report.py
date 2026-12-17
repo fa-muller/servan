@@ -1,4 +1,4 @@
-"""SurveyReport — the deterministic inventory model + its markdown rendering."""
+"""The survey result and its markdown form."""
 from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict
@@ -37,15 +37,13 @@ class SurveyReport(BaseModel):
 
 
 def render_markdown(report: SurveyReport, generated_at: str) -> str:
-    """Human-readable inventory; `generated_at` is the single timestamp line."""
-    lines = [f"# Survey inventory — {report.root}", "",
+    lines = [f"# Survey inventory: {report.root}", "",
              f"_Generated: {generated_at}_", "",
-             "Machine facts from `servan survey` (deterministic, no LLM); re-run to refresh.", "",
+             "Collected by `servan survey`, without a model. Run it again to refresh.", "",
              "## File tree (depth ≤ 3)", ""]
     lines += [f"- `{path}`" for path in report.file_tree]
     lines += ["", "## LOC by extension", "", "| extension | lines |", "|---|---|"]
-    lines += [f"| {ext} | {count} |" for ext, count in sorted(
-        report.loc_by_extension.items(), key=lambda kv: (-kv[1], kv[0]))]
+    lines += [f"| {ext} | {count} |" for ext, count in report.loc_by_extension.items()]
     lines += ["", "## Dependency manifests", ""]
     for manifest, deps in sorted(report.manifests.items()):
         lines.append(f"### {manifest}")
@@ -64,7 +62,7 @@ def render_markdown(report: SurveyReport, generated_at: str) -> str:
                   f"- contributors: {report.git.contributors}", "",
                   "Most-changed files (hot spots):"]
         lines += [f"- `{path}`" for path in report.git.top_changed] + [""]
-    lines += ["## TODO/FIXME", "", f"- TODO: {report.todos} · FIXME: {report.fixmes}", ""]
+    lines += ["## TODO/FIXME", "", f"- TODO: {report.todos}, FIXME: {report.fixmes}", ""]
     lines += [f"- `{path}`: {count}" for path, count in sorted(report.marker_files.items())]
     lines += ["", "## Largest files", "", "| file | bytes |", "|---|---|"]
     lines += [f"| {item.path} | {item.size} |" for item in report.largest_files]

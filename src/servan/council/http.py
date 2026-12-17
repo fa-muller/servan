@@ -1,5 +1,4 @@
-"""post_json — the single HTTP seam both voter backends share (stdlib urllib).
-Tests substitute this function; backends never touch urllib directly."""
+"""JSON over HTTP for the voter backends."""
 from __future__ import annotations
 
 import json
@@ -11,15 +10,32 @@ from .base import CouncilError
 
 
 def post_json(url: str, payload: dict[str, Any],
-              headers: dict[str, str] | None = None, timeout: int = 120) -> dict[str, Any]:
+              headers: dict[str, str] | None = None, timeout: int = 120) -> Any:
     request = urllib.request.Request(
         url, data=json.dumps(payload).encode(),
         headers={"Content-Type": "application/json", **(headers or {})})
     try:
         with urllib.request.urlopen(request, timeout=timeout) as response:
             return json.loads(response.read())
-    except urllib.error.URLError as exc:
-        raise CouncilError(
-            f"cannot reach model backend at {url} — is the server running? ({exc})") from exc
+    except urllib.error.HTTPError as exc:
+        detail = exc.read(300).decode("utf-8", "replace").strip()
+        raise CouncilError(f"{url} answered {exc.code}: {detail or exc.reason}") from exc
+    except TimeoutError as exc:
+        raise CouncilError(f"no answer from {url} within {timeout}s") from exc
+    except OSError as exc:
+        raise CouncilError(f"cannot reach {url} ({exc}); is the server running?") from exc
     except json.JSONDecodeError as exc:
-        raise CouncilError(f"invalid JSON response from {url}: {exc}") from exc
+        raise CouncilError(f"invalid JSON from {url}: {exc}") from exc
+
+
+def text_at(body: Any, *path: str | int) -> str:
+    """The reply text inside a response body."""
+    value = body
+    try:
+        for key in path:
+            value = value[key]
+    except (KeyError, IndexError, TypeError) as exc:
+        raise CouncilError(f"no text at {path} in the model's response") from exc
+    if not isinstance(value, str):
+        raise CouncilError(f"expected text at {path} in the model's response, got {value!r}")
+    return value.strip()
