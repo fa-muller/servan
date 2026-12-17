@@ -44,12 +44,12 @@ class CanaryRunner:
             raise ConfigError(f"role '{role}' not in the profile, defined: {sorted(team)}")
         candidate = self._resolve_alias(candidate_alias)
         beads = _golden_beads(root)
-        incumbent_rate = self._pass_rate(root, beads, incumbent)
+        incumbent_rate = self._pass_rate(root, beads, incumbent, role)
         if incumbent_rate == 0:
             raise ConfigError(f"incumbent {incumbent.alias} passes none of the golden beads, so "
                               "no candidate could regress; check tasks/golden and the logfile")
         return CanaryReport(role, incumbent.alias, candidate.alias, incumbent_rate,
-                            self._pass_rate(root, beads, candidate))
+                            self._pass_rate(root, beads, candidate, role))
 
     def _resolve_alias(self, alias: str) -> ResolvedModel:
         spec = self._config.models.get(alias)
@@ -58,18 +58,19 @@ class CanaryRunner:
         return ResolvedModel.from_spec(alias, spec, self._config.providers[spec.provider])
 
     def _pass_rate(self, root: pathlib.Path, beads: list[pathlib.Path],
-                   model: ResolvedModel) -> float:
-        passed = sum(self._passes(root, bead, model) for bead in beads)
+                   model: ResolvedModel, role: str) -> float:
+        passed = sum(self._passes(root, bead, model, role) for bead in beads)
         _log.info("canary %s: %d/%d passed", model.alias, passed, len(beads))
         return passed / len(beads)
 
-    def _passes(self, root: pathlib.Path, bead: pathlib.Path, model: ResolvedModel) -> bool:
+    def _passes(self, root: pathlib.Path, bead: pathlib.Path, model: ResolvedModel,
+                role: str) -> bool:
         """Every attempt gets its own worktree, so no bead sees another's changes."""
         try:
             with tempfile.TemporaryDirectory(prefix="servan-canary-",
                                              ignore_cleanup_errors=True) as scratch:
                 self._runner.run("git", "worktree", "add", "--detach", scratch, "HEAD", cwd=root)
-                return self._trial.trial(pathlib.Path(scratch), bead, model)
+                return self._trial.trial(pathlib.Path(scratch), bead, model, role)
         finally:
             self._runner.run("git", "worktree", "prune", "--expire", "now", cwd=root)
 

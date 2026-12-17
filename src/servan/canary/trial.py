@@ -9,5 +9,5 @@ from ..team.resolved_model import ResolvedModel
 
 class BeadTrial(abc.ABC):
     @abc.abstractmethod
-    def trial(self, worktree: Path, bead: Path, model: ResolvedModel) -> bool:
+    def trial(self, worktree: Path, bead: Path, model: ResolvedModel, role: str) -> bool:
         """Whether the bead's check passes once the model is done."""

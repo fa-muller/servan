@@ -12,7 +12,11 @@ class ConfigError(ServanError):
 
 
 class ProcessError(ServanError):
-    """An external command ran and failed."""
+    """An external command failed. `output` is everything it printed."""
+
+    def __init__(self, message: str, output: str = "") -> None:
+        super().__init__(message)
+        self.output = output
 
 
 class MissingToolError(ProcessError):

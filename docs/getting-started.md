@@ -34,8 +34,7 @@ Start Ollama with `OLLAMA_CONTEXT_LENGTH=32768`. Its default is too small for ag
 the example `models.toml` assumes this value.
 
 `online-mixed` uses hosted models. Export the keys named in `providers.toml` and set
-`profile = "online-mixed"` in the project's `.servan.toml`. For the council, point the voters,
-`architect` and `boss` at OpenAI-compatible providers.
+`profile = "online-mixed"` in the project's `.servan.toml`.
 
 ## Start a new project
 
@@ -49,8 +48,17 @@ opencode
 1. Talk to `@product`. It asks at most two rounds of questions, notes its assumptions and writes
    `wiki/vision.md`, `wiki/roadmap.md` and the backlog.
 2. Read the roadmap and `bd list`. Nothing gets built before you agree.
-3. Tell the orchestrator to work through `bd ready`. It hands one bead at a time to the engineer,
-   tester and reviewer.
+3. Set `check` under `[run]` in `.servan.toml` to the command that runs your tests, switch to a
+   feature branch and let servan work through the queue:
+
+   ```bash
+   git switch -c feat/first-milestone
+   servan run          # the next task
+   servan run --all    # until nothing is ready
+   ```
+
+   A finished task is committed and closed. An unfinished one is blocked, with the last test
+   output in its notes: make it clearer or split it, then reopen it.
 4. Review the commits and push them yourself.
 
 ## Adopt an existing repository

@@ -26,3 +26,14 @@ def test_deterministic_output(cfg_dir, project):
     first = (project / "opencode.json").read_text()
     SyncService().sync(project)
     assert (project / "opencode.json").read_text() == first
+
+
+def test_context_size_reaches_opencode(cfg_dir, project):
+    models = cfg_dir / "models.toml"
+    models.write_text(models.read_text().replace('"qwen3-coder:30b" }',
+                                                 '"qwen3-coder:30b", ctx = 32768 }'))
+    SyncService().sync(project)
+    payload = json.loads((project / "opencode.json").read_text())
+    known = payload["provider"]["ollama"]["models"]
+    assert known["qwen3-coder:30b"]["limit"] == {"context": 32768, "output": 8192}
+    assert "limit" not in known["qwen2.5-coder:7b"]

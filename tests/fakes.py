@@ -19,7 +19,7 @@ class RecordingRunner:
     def __init__(self):
         self.calls = []
 
-    def run(self, *argv, cwd=None):
+    def run(self, *argv, cwd=None, **_):
         self.calls.append((argv, cwd))
         return ""
 
@@ -32,12 +32,25 @@ class FakeLedger(TaskLedger):
     def __init__(self, tasks=(), ready=()):
         self._tasks, self._ready = list(tasks), list(ready)
         self.notes = []
+        self.log = []
 
     def tasks(self):
         return self._tasks
 
     def ready(self):
         return self._ready
+
+    def claim(self, task_id):
+        self.log.append(("claim", task_id))
+
+    def close(self, task_id, reason):
+        self.log.append(("close", task_id))
+        self._ready = [task for task in self._ready if task.id != task_id]
+
+    def block(self, task_id, note):
+        self.log.append(("block", task_id))
+        self.notes.append((task_id, note))
+        self._ready = [task for task in self._ready if task.id != task_id]
 
     def annotate(self, task_id, note):
         self.notes.append((task_id, note))
