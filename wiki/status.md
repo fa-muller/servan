@@ -7,7 +7,7 @@ status: current
 
 # Status
 
-_generated 2026-12-17 17:15 UTC from `bd`, do not edit_
+_generated 2026-12-17 18:07 UTC from `bd`, do not edit_
 
 ## Backlog (p4)
 
@@ -28,6 +28,7 @@ servan-b1q  p1  open  Measure servan on the backlog suite
 ## Recently closed
 
 ```
+servan-zsg  p1  closed  One README, led by data governance, and no leftover files
 servan-eit  p0  closed  Measure the direct engine on hosted small models
 servan-1ak  p1  closed  Evals: servan against plain OpenCode and pi
 servan-wbs  p0  closed  Confidential data stays with cleared local roles
@@ -47,5 +48,4 @@ servan-u05  p1  closed  Rewrite README and docs for outside readers
 servan-zuf  p1  closed  servan cost bills cached tokens twice and skips reasoning
 servan-2uy  p2  closed  One error hierarchy, one version, thinner CLI
 servan-rbd  p2  closed  Generated files depend on the platform encoding
-servan-6gz  p2  closed  status is slow and lists the wrong closed tasks
 ```

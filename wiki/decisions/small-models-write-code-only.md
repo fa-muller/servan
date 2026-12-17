@@ -42,4 +42,4 @@ Three things came out of trying it:
   to be worth more than the gain for small models: see
   [Confidential data](confidential-data.md).
 - With a capable model the engine solves about as many tasks as an agent or slightly fewer. The
-  numbers are in `evals/README.md`.
+  numbers are in `docs/evaluation.md`.

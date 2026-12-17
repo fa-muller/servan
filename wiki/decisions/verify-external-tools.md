@@ -31,5 +31,5 @@ with a canned completion.
 
 ## Consequences
 
-- The [overview](../overview.md) names the versions that were checked.
+- The known limits in `docs/architecture.md` name the versions that were checked.
 - Upgrading either tool is a task of its own.
