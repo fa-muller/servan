@@ -4,9 +4,10 @@ import json
 import pytest
 
 from servan.agents import AgentError, OpenCodeAgent
-from servan.config import ConfigError, ModelSpec, ProviderConfig
+from servan.config import ConfigError, ModelSpec, ProjectConfig, ProviderConfig
 from servan.council import AgentVoterBackend, CouncilError
 from servan.errors import ProcessError
+from servan.governance import AccessPolicy
 from servan.llm import Usage
 from servan.team import ResolvedModel
 
@@ -71,9 +72,10 @@ def test_agent_votes_get_a_second_chance():
     vote = json.dumps({"agent": "someone", "lane": "x", "verdict": "approve", "blocking": False,
                        "steelman_against": "none", "confidence": 0.5})
     runner = Replies(events("I approve."), events(f"```json\n{vote}\n```"))
-    parsed = AgentVoterBackend(OpenCodeAgent(runner)).vote(MODEL, "tester", "testability",
-                                                           "spec", None)
+    policy = AccessPolicy(ProjectConfig(), {})
+    parsed = AgentVoterBackend(OpenCodeAgent(runner), policy).vote(MODEL, "tester", "testability",
+                                                                   "spec", None)
     assert parsed.agent == "tester" and parsed.verdict == "approve"
     with pytest.raises(CouncilError):
-        AgentVoterBackend(OpenCodeAgent(Replies(events("no"), events("no")))).vote(
+        AgentVoterBackend(OpenCodeAgent(Replies(events("no"), events("no"))), policy).vote(
             MODEL, "tester", "testability", "spec", None)

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from pathlib import Path
+from threading import Lock
 
 from pydantic import BaseModel, ConfigDict
 
@@ -40,6 +41,7 @@ class AuditLog:
     def __init__(self, root: Path, clock: Clock) -> None:
         self._folder = root / ".servan/logs"
         self._clock = clock
+        self._writing = Lock()  # council members are asked at the same time
 
     def refuse(self, task: str, role: str, paths: list[str], reason: str) -> None:
         for path in paths:
@@ -57,5 +59,6 @@ class AuditLog:
 
     def _append(self, name: str, entry: BaseModel) -> None:
         self._folder.mkdir(parents=True, exist_ok=True)
-        with (self._folder / name).open("a", encoding="utf-8", newline="\n") as handle:
+        path = self._folder / name
+        with self._writing, path.open("a", encoding="utf-8", newline="\n") as handle:
             handle.write(entry.model_dump_json() + "\n")

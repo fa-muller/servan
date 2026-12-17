@@ -5,6 +5,8 @@ import tempfile
 from pathlib import Path
 
 from ..agents import AgentError, CodingAgent
+from ..errors import ConfigError
+from ..governance import AccessPolicy
 from ..logging_setup import get_logger
 from ..team.resolved_model import ResolvedModel
 from .base import CouncilError, VoterBackend, parse_vote
@@ -16,7 +18,12 @@ _log = get_logger("council.agent")
 
 
 class AgentVoterBackend(VoterBackend):
-    def __init__(self, agent: CodingAgent, timeout: float = PATIENCE_SECONDS) -> None:
+    def __init__(self, agent: CodingAgent, policy: AccessPolicy,
+                 timeout: float = PATIENCE_SECONDS) -> None:
+        if policy.confidential_patterns:
+            raise ConfigError("a council member that runs in OpenCode has a shell and can read any "
+                              "file, so servan cannot keep confidential files from it; give the "
+                              'council models whose provider is kind = "openai-compatible"')
         self._agent = agent
         self._timeout = timeout
 

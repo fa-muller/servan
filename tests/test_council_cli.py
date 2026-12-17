@@ -70,7 +70,7 @@ def council_env(tmp_path, monkeypatch):
 
 def _patch_backend(monkeypatch, backend):
     cli = importlib.import_module("servan.cli.app")
-    monkeypatch.setattr(cli, "_council_backend", lambda settings, team, boss: backend)
+    monkeypatch.setattr(cli, "_council_backend", lambda settings, team, boss, policy: backend)
 
 
 def test_consensus_writes_minutes(council_env, monkeypatch):

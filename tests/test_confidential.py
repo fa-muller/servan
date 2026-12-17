@@ -5,9 +5,11 @@ The whole command runs against two model servers. The external one records every
 import json
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+from fakes import FixedClock
 from typer.testing import CliRunner
 
 from servan.cli import app
@@ -19,7 +21,7 @@ from servan.config import (
     ProviderConfig,
     Zone,
 )
-from servan.governance import AccessPolicy, Redactor, cells
+from servan.governance import AccessPolicy, AuditLog, Redactor, cells
 from servan.infrastructure import SubprocessRunner
 from servan.ledger import TaskRecord
 from servan.tasks import Task
@@ -51,6 +53,10 @@ def load(path):
 def count_customers(rows):
     return len(rows)
 """
+OBJECTION = {"agent": "x", "lane": "x", "verdict": "object", "blocking": True, "confidence": 0.9,
+             "steelman_against": "-",
+             "objections": [{"id": "A", "claim": "names a person", "severity": "must",
+                             "evidence": "first line"}]}
 
 
 def file(path, content):
@@ -67,12 +73,23 @@ def servers():
         class Handler(BaseHTTPRequestHandler):
             def do_POST(self):
                 received.append(self.rfile.read(int(self.headers["Content-Length"])).decode())
+                if "design council" in received[-1]:
+                    self.answer_council(received[-1])
+                    return
                 asks_for_code = "# Answer now" in received[-1]
                 text = queue.pop(0) if queue and asks_for_code else "COMPLETE"
                 chunk = {"choices": [{"delta": {"content": text}, "finish_reason": "stop"}]}
                 self.send_response(200)
                 self.end_headers()
                 self.wfile.write(b"data: " + json.dumps(chunk).encode() + b"\n\n")
+
+            def answer_council(self, request):
+                """Every voter objects, so the council uses all its rounds and asks you."""
+                content = json.dumps(OBJECTION) if "Your lane is" in request else "Revised."
+                self.send_response(200)
+                self.end_headers()
+                self.wfile.write(json.dumps({"choices": [{"message": {"content": content}}]})
+                                 .encode())
 
             def log_message(self, *args):
                 pass
@@ -120,7 +137,8 @@ def configure(tmp_path, project, local, external, data_role_model="inhouse"):
         'hosted = { provider = "cloud", id = "big", ctx = 32768 }\n')
     (cfg / "profiles.toml").write_text(
         'schema = 1\n[profiles.mixed]\norchestrator = "hosted"\nengineer = "hosted"\n'
-        f'tester = "hosted"\ndata-engineer = "{data_role_model}"\n')
+        f'tester = "hosted"\ndata-engineer = "{data_role_model}"\narchitect = "hosted"\n'
+        '[council]\nmax_cycles = 2\nvoters = ["engineer", "tester", "data-engineer"]\n')
     (project / ".servan.toml").write_text(
         f"profile = \"mixed\"\n[run]\ncheck = '{CHECK}'\nattempts = 3\n"
         '[data]\nconfidential = ["data/*"]\n[entitlements.data-engineer]\nconfidential = true\n')
@@ -235,6 +253,71 @@ def test_engine_with_a_shell_is_refused(tmp_path, project, servers):
     result = CliRunner().invoke(app, [*options, "run", "-p", str(project), "-f",
                                       str(task(tmp_path))])
     assert result.exit_code == 2 and "can read any file" in result.output
+
+
+@pytest.fixture
+def spec(project):
+    """Committed with a real customer in it, which does not make the customer public."""
+    path = project / "specs/names.md"
+    path.parent.mkdir()
+    path.write_text("# Short names\n\nAnna Zumstein (C-1001) becomes A. Z. in every report.\n")
+    run = SubprocessRunner().run
+    run("git", "add", "-A", cwd=project)
+    run("git", "commit", "-m", "spec", cwd=project)
+    return path
+
+
+def test_council_masks_values_for_everyone_and_logs_each_request(tmp_path, project, servers, spec):
+    local, at_home = servers()
+    external, abroad = servers()
+    options = configure(tmp_path, project, local, external)
+    result = CliRunner().invoke(app, [*options, "council", str(spec), "-p", str(project)])
+    assert result.exit_code == 4, result.output
+    assert len(at_home) == 2 and len(abroad) == 6
+    for request in at_home + abroad:
+        assert not [secret for secret in SECRETS if secret in request]
+    assert "[confidential]" in at_home[0] and "in every report" in at_home[0]
+    minutes = next((project / "wiki/meetings").glob("*.md")).read_text(encoding="utf-8")
+    assert not [secret for secret in SECRETS if secret in minutes]
+    sent = logged(project, "sent.jsonl")
+    assert {entry["task"] for entry in sent} == {"council:names"}
+    assert sorted(entry["role"] for entry in sent) == [
+        "architect", "data-engineer", "data-engineer", "engineer", "engineer", "orchestrator",
+        "tester", "tester"]
+    for entry in sent:
+        asks_human = entry["role"] == "orchestrator"
+        assert entry["files"] == ([] if asks_human else ["specs/names.md"])
+        assert entry["zone"] == ("local" if entry["role"] == "data-engineer" else "external")
+    assert sum(entry["masked"] > 0 for entry in sent) == 4  # three voters and the architect
+
+
+def test_council_refuses_a_confidential_spec_however_it_is_addressed(tmp_path, project, servers):
+    local, at_home = servers()
+    external, abroad = servers()
+    options = configure(tmp_path, project, local, external)
+    (project / "data/spec.md").write_text("Anna Zumstein\n")
+    for path in (project / "data/spec.md", project / "specs/../data/spec.md"):
+        result = CliRunner().invoke(app, [*options, "council", str(path), "-p", str(project)])
+        assert result.exit_code == 2 and "is confidential" in result.output
+    assert at_home == abroad == []
+
+
+def test_council_refuses_voters_with_a_shell(tmp_path, project, servers, spec):
+    local, _ = servers()
+    options = configure(tmp_path, project, local, "https://api.example.com/v1")
+    providers = tmp_path / "cfg/providers.toml"
+    providers.write_text(providers.read_text().replace(
+        'kind = "openai-compatible"\nbase_url = "https://api.example.com/v1"', 'kind = "builtin"'))
+    result = CliRunner().invoke(app, [*options, "council", str(spec), "-p", str(project)])
+    assert result.exit_code == 2 and "can read any file" in result.output
+
+
+def test_audit_log_keeps_every_line_when_voters_write_at_once(tmp_path):
+    audit = AuditLog(tmp_path, FixedClock())
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for number in range(400):
+            pool.submit(audit.sent, f"t{number}", "engineer", "m", "p", Zone.LOCAL, (), 0)
+    assert len({entry["task"] for entry in logged(tmp_path, "sent.jsonl")}) == 400
 
 
 def test_access_command_shows_who_may_see_what(tmp_path, project, servers):
