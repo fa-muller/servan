@@ -60,8 +60,8 @@ With a model on your own machine all arms can take part. For llama.cpp:
 
 ```bash
 llama-server -m gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf -c 65536 -np 1 --jinja --alias gemma-4-e4b
-MODEL_URL=http://host.docker.internal:8080/v1 MODEL_CTX=65536 \
-  uv run python evals/run.py exercises --model local/gemma-4-e4b --arms opencode,pi,servan
+uv run python evals/run.py exercises --model local/gemma-4-e4b --url http://127.0.0.1:8080/v1 \
+  --arms opencode,pi,servan
 ```
 
 Summarise with `uv run python evals/report.py evals/results/raw/*.jsonl`. Interrupted runs

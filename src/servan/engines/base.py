@@ -14,7 +14,11 @@ from ..tasks import Task, Verdict
 
 @dataclass(frozen=True, slots=True)
 class Assignment:
-    """One attempt. `verdict` is the current state, `note` what became of the last attempt."""
+    """One attempt.
+
+    `verdict` is the current state, `note` what became of the last attempt, and `stuck` how many
+    attempts in a row brought no progress.
+    """
     role: Role
     task: Task
     check: str
@@ -22,6 +26,7 @@ class Assignment:
     may_write: Callable[[str], bool]
     note: str = ""
     touched: tuple[str, ...] = ()
+    stuck: int = 0
 
 
 @dataclass(frozen=True, slots=True)
@@ -38,6 +43,10 @@ class Engine(abc.ABC):
     @abc.abstractmethod
     def model_names(self) -> tuple[str, ...]:
         """The models that write code, for the record of a task."""
+
+    @abc.abstractmethod
+    def review(self, assignment: Assignment, root: Path) -> EngineReport:
+        """The check passes. Change what the task asks for and the work still lacks, if anything."""
 
     @abc.abstractmethod
     def work(self, assignment: Assignment, root: Path) -> EngineReport:

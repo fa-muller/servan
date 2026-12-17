@@ -12,10 +12,18 @@ from ..context import ContextBuilder, ContextPack, estimate_tokens
 from ..errors import ConfigError
 from ..files import read_source, write_text
 from ..governance import Role
-from ..llm import ChatModel, Completion, LlmError, Message
+from ..llm import ChatModel, Completion, LlmError, Message, Usage
 from ..logging_setup import get_logger
 from .base import Assignment, Engine, EngineReport
-from .direct_prompts import ANSWER_FORMAT, failure_text, files_text, system_text, task_text
+from .direct_prompts import (
+    ANSWER_FORMAT,
+    DIAGNOSE,
+    REVIEW,
+    failure_text,
+    files_text,
+    system_text,
+    task_text,
+)
 from .edits import Edit, EditError, check_content, check_interface, parse_reply
 
 _log = get_logger("engines.direct")
@@ -23,6 +31,8 @@ _log = get_logger("engines.direct")
 MIN_CONTEXT = 4_096
 MAX_ANSWER = 16_384
 SAFETY = 256
+MIN_FILES = 500
+STUCK_TEMPERATURE = 1.0
 
 
 class DirectEngine(Engine):
@@ -41,44 +51,62 @@ class DirectEngine(Engine):
         return (self._models[Role.ENGINEER][0].name,)
 
     def work(self, assignment: Assignment, root: Path) -> EngineReport:
-        model, window = self._models[assignment.role]
-        answer = min(window // 3, MAX_ANSWER)
-        messages, pack = self._request(assignment, root, window - answer - SAFETY)
-        completion = _complete(model, messages, answer)
+        usage, diagnosis = Usage(), ""
+        if assignment.stuck:
+            # Asked for code again, a small model repeats itself. Asked for the cause, it does not.
+            thought = self._ask(assignment, root, DIAGNOSE)[0]
+            usage, diagnosis = thought.usage, f"# Why it fails\n\n{thought.text.strip()}"
+        completion, pack = self._ask(assignment, root, ANSWER_FORMAT, diagnosis)
+        return self._save(completion, usage + completion.usage, pack, assignment, root)
+
+    def review(self, assignment: Assignment, root: Path) -> EngineReport:
+        completion, pack = self._ask(assignment, root, f"{REVIEW}\n\n{ANSWER_FORMAT}")
+        if "FILE:" not in completion.text and "EDIT:" not in completion.text:
+            return EngineReport(completion.usage)
+        return self._save(completion, completion.usage, pack, assignment, root)
+
+    def _save(self, completion: Completion, usage: Usage, pack: ContextPack,
+              assignment: Assignment, root: Path) -> EngineReport:
         if completion.truncated:
-            return EngineReport(completion.usage, "Your answer was cut off because it was too "
-                                                  "long. Think less and send only the files.")
+            return EngineReport(usage, "Your answer was cut off because it was too long. Think "
+                                       "less and send only the files.")
         try:
             _apply(parse_reply(completion.text, pack.files), root, pack, assignment)
         except EditError as exc:
-            return EngineReport(completion.usage, str(exc))
-        return EngineReport(completion.usage)
+            return EngineReport(usage, str(exc))
+        return EngineReport(usage)
 
-    def _request(self, assignment: Assignment, root: Path,
-                 budget: int) -> tuple[list[Message], ContextPack]:
+    def _ask(self, assignment: Assignment, root: Path, request: str,
+             diagnosis: str = "") -> tuple[Completion, ContextPack]:
+        model, window = self._models[assignment.role]
+        answer = min(window // 3, MAX_ANSWER)
+        budget = window - answer - SAFETY
         system = system_text(assignment.role)
         task = task_text(assignment)
         failure = failure_text(assignment, budget // 4)
-        used = sum(estimate_tokens(text) for text in (system, task, failure, ANSWER_FORMAT))
-        if budget - used < 500:
+        used = sum(map(estimate_tokens, (system, task, failure, diagnosis, request)))
+        if budget - used < MIN_FILES:
             raise ConfigError(f"task {assignment.task.id} does not fit the context of the "
                               f"{assignment.role} model; split it or use a larger model")
         pack = self._context.build(root, f"{assignment.task.title}\n{assignment.task.body}",
                                    failure, assignment.touched, assignment.may_write,
                                    budget - used)
         # Stable parts first: model servers reuse the prefix they have already read.
-        parts = (task, files_text(pack), failure, ANSWER_FORMAT)
-        content = "\n\n".join(part for part in parts if part)
-        return [Message(role="system", content=system), Message(role="user", content=content)], pack
+        parts = (task, files_text(pack), failure, diagnosis, request)
+        messages = [Message(role="system", content=system),
+                    Message(role="user", content="\n\n".join(part for part in parts if part))]
+        temperature = STUCK_TEMPERATURE if assignment.stuck else None
+        return _complete(model, messages, answer, temperature), pack
 
 
-def _complete(model: ChatModel, messages: list[Message], max_tokens: int) -> Completion:
+def _complete(model: ChatModel, messages: list[Message], max_tokens: int,
+              temperature: float | None) -> Completion:
     """One retry for a hiccup. A server that stays away ends the run instead of the task."""
     try:
-        return model.complete(messages, max_tokens)
+        return model.complete(messages, max_tokens, temperature)
     except LlmError as exc:
         _log.warning("asking again: %s", exc)
-        return model.complete(messages, max_tokens)
+        return model.complete(messages, max_tokens, temperature)
 
 
 def _apply(edits: list[Edit], root: Path, pack: ContextPack, assignment: Assignment) -> None:

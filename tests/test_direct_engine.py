@@ -27,7 +27,7 @@ class ScriptedModel(ChatModel):
         self._replies = list(replies)
         self.requests = []
 
-    def complete(self, messages, max_tokens):
+    def complete(self, messages, max_tokens, temperature=None):
         self.requests.append((messages, max_tokens))
         reply = self._replies.pop(0)
         if isinstance(reply, Exception):
@@ -47,15 +47,17 @@ def project(tmp_path):
     return tmp_path
 
 
-def work(project, *replies, window=8_192, verdict=None, note=""):
+def work(project, *replies, window=8_192, verdict=None, note="", stuck=0,
+         method="work"):
     model = ScriptedModel(*replies)
     policy = EntitlementPolicy({})
     tests = frozenset({"test_bowling.py"})
     assignment = Assignment(Role.ENGINEER, Task("t", "Bowling", "Implement bowling.py"), "pytest",
                             verdict or Verdict(False, "it failed"),
-                            lambda rel: policy.allows(Role.ENGINEER, rel, tests), note)
+                            lambda rel: policy.allows(Role.ENGINEER, rel, tests), note,
+                            stuck=stuck)
     engine = DirectEngine(dict.fromkeys(Role, (model, window)), ContextBuilder(NoGit()))
-    return engine.work(assignment, project), model
+    return getattr(engine, method)(assignment, project), model
 
 
 def prompt_of(model):
@@ -175,3 +177,20 @@ def test_relevant_files_come_first():
              "tests/test_parse.py": "from a.parse import parse", "zebra.py": ""}
     ranked = rank(files, "Fix dates", "tests/test_parse.py:3: AssertionError")
     assert ranked[:3] == ["a/parse.py", "tests/test_parse.py", "a/model.py"]
+
+
+def test_stuck_model_explains_before_it_writes(project):
+    report, model = work(project, Completion(text="roll() ignores pins.", usage=Usage(1, 1)),
+                         Completion(text=answer("bowling.py", DONE), usage=Usage(1, 1)), stuck=1)
+    first, second = ("\n".join(m.content for m in messages) for messages, _ in model.requests)
+    assert "Do not write code yet" in first and "FILE:" not in first
+    assert "# Why it fails\n\nroll() ignores pins." in second
+    assert report.usage == Usage(2, 2) and (project / "bowling.py").read_text() == DONE
+
+
+def test_review_accepts_complete_work_and_applies_fixes(project):
+    report, model = work(project, "COMPLETE", method="review")
+    assert report.problem == "" and (project / "bowling.py").read_text() == GAME
+    assert "sentence by sentence" in prompt_of(model)
+    work(project, answer("bowling.py", DONE), method="review")
+    assert (project / "bowling.py").read_text() == DONE

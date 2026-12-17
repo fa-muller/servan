@@ -17,9 +17,11 @@ TASK, WORK, OUT = Path("/task"), Path("/work"), Path("/out")
 CONFIG = Path.home() / ".config/servan"
 
 
-# The endpoint is the same for every arm: a server on the host or the maker's own API.
-BASE_URL, CTX = os.environ.get("MODEL_URL"), int(os.environ.get("MODEL_CTX") or 32768)
-KEY_NAME = os.environ.get("MODEL_KEY", "")
+# Every arm talks to the same proxy on the host, which knows the key and the model settings.
+BASE_URL = os.environ.get("MODEL_URL")
+# The agents get a large window. servan has to manage with a small one.
+AGENT_CONTEXT, AGENT_OUTPUT = 131_072, 32_768
+SERVAN_CONTEXT = int(os.environ.get("SERVAN_CONTEXT") or 32_768)
 
 
 def sh(*argv: str, stdin: str = "", ok: bool = True) -> subprocess.CompletedProcess[str]:
@@ -83,29 +85,28 @@ def pi(tasks: list[str], check: str, model: str) -> tuple[bool, Usage, str]:
 def register_local_model(model: str) -> None:
     """Tell OpenCode and pi about the server. servan renders this into the project itself."""
     provider, _, name = model.partition("/")
-    output = CTX // 4
     opencode_config = Path.home() / ".config/opencode/opencode.json"
     opencode_config.parent.mkdir(parents=True, exist_ok=True)
     opencode_config.write_text(json.dumps({"provider": {provider: {
         "npm": "@ai-sdk/openai-compatible", "name": provider,
-        "options": {"baseURL": BASE_URL, "apiKey": os.environ.get(KEY_NAME, "none")},
-        "models": {name: {"name": name, "limit": {"context": CTX, "output": output}}}}}}))
+        "options": {"baseURL": BASE_URL, "apiKey": "none"},
+        "models": {name: {"name": name, "limit": {
+            "context": AGENT_CONTEXT, "output": AGENT_OUTPUT}}}}}}))
     pi_config = Path.home() / ".pi/agent/models.json"
     pi_config.parent.mkdir(parents=True, exist_ok=True)
     pi_config.write_text(json.dumps({"providers": {provider: {
         "baseUrl": BASE_URL, "api": "openai-completions",
-        "apiKey": os.environ.get(KEY_NAME, "none"),
+        "apiKey": "none",
         "compat": {"supportsDeveloperRole": False, "supportsReasoningEffort": False},
-        "models": [{"id": name, "contextWindow": CTX, "maxTokens": output}]}}}))
+        "models": [{"id": name, "contextWindow": AGENT_CONTEXT, "maxTokens": AGENT_OUTPUT}]}}}))
 
 
 def servan(tasks: list[str], check: str, model: str) -> tuple[bool, Usage, str]:
     provider, _, name = model.partition("/")
     CONFIG.mkdir(parents=True, exist_ok=True)
-    secret = f'api_key_env = "{KEY_NAME}"' if KEY_NAME else 'api_key = "none"'
-    kind = (f'kind = "openai-compatible"\nbase_url = "{BASE_URL}"\n{secret}'
+    kind = (f'kind = "openai-compatible"\nbase_url = "{BASE_URL}"\napi_key = "none"'
             if BASE_URL else 'kind = "builtin"')
-    ctx = f", ctx = {CTX}" if BASE_URL else ""
+    ctx = f", ctx = {SERVAN_CONTEXT}" if BASE_URL else ""
     (CONFIG / "providers.toml").write_text(f"schema = 1\n[providers.{provider}]\n{kind}\n")
     (CONFIG / "models.toml").write_text(
         f'schema = 1\n[models]\n"m" = {{ provider = "{provider}", id = "{name}"{ctx} }}\n')

@@ -59,11 +59,14 @@ class OpenAIChatModel(ChatModel):
         self._timeout = timeout
         self._options = dict(options or {})
 
-    def complete(self, messages: Sequence[Message], max_tokens: int) -> Completion:
+    def complete(self, messages: Sequence[Message], max_tokens: int,
+                 temperature: float | None = None) -> Completion:
+        sampling = {} if temperature is None else {"temperature": temperature}
         request = urllib.request.Request(self._url, headers=self._headers(), data=json.dumps({
             "model": self.name, "max_tokens": max_tokens, "stream": True,
             "stream_options": {"include_usage": True},
-            "messages": [message.model_dump() for message in messages], **self._options}).encode())
+            "messages": [message.model_dump() for message in messages], **sampling,
+            **self._options}).encode())
         try:
             with urllib.request.urlopen(request, timeout=self._timeout) as response:
                 return self._collect(response)
