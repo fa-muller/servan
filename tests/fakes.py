@@ -43,6 +43,9 @@ class FakeLedger(TaskLedger):
     def claim(self, task_id):
         self.log.append(("claim", task_id))
 
+    def release(self, task_id):
+        self.log.append(("release", task_id))
+
     def close(self, task_id, reason):
         self.log.append(("close", task_id))
         self._ready = [task for task in self._ready if task.id != task_id]

@@ -14,10 +14,13 @@ from .. import __version__
 from ..agents import OpenCodeAgent
 from ..canary import AgentTrial, CanaryRunner
 from ..check import CheckService
+from ..config import GlobalConfig, ProjectConfig
 from ..config.council_settings import CouncilSettings
 from ..config.loader import ConfigLoader
+from ..config.project_config import EngineKind
 from ..config.provider import ProviderConfig, ProviderKind
 from ..config.standards_loader import StandardsLoader
+from ..context import ContextBuilder
 from ..council import (
     AgentVoterBackend,
     CouncilEngine,
@@ -27,7 +30,9 @@ from ..council import (
     OpenAICompatibleVoterBackend,
     VoterBackend,
 )
+from ..engines import AgentEngine, ConfiguredRoleModels, DirectEngine, Engine
 from ..errors import ConfigError, ServanError
+from ..governance import AccessPolicy, AuditLog
 from ..infrastructure import SubprocessRunner, SystemClock
 from ..ledger import BeadsLedger
 from ..library import LibraryLoader, LibraryService
@@ -45,10 +50,19 @@ from ..observability import (
 )
 from ..rendering import SyncService
 from ..rendering.standards_renderer import render_standards_md
-from ..run import RunHistory, RunService, Task, TaskLoop, find_task, ready_tasks
+from ..run import (
+    ConfidentialData,
+    RunHistory,
+    RunService,
+    TaskLoop,
+    WikiRecorder,
+    find_task,
+    ready_tasks,
+)
 from ..scaffold import InitService, PackagedTemplateSource, ScaffoldService
 from ..status import StatusService
 from ..survey import SurveyCollector
+from ..tasks import Task
 from ..team import Team, TeamResolver
 
 EXIT_FINDINGS = 3
@@ -261,8 +275,12 @@ def run(ctx: typer.Context,
     """Have the team work on a task until its check passes. Exits 6 if one is left undone."""
     runner = SubprocessRunner()
     project_config = ctx.obj.load_project(project)
-    team = TeamResolver(ctx.obj.load_global()).resolve(project_config)
-    loop = TaskLoop(OpenCodeAgent(runner), runner, team, project_config.run)
+    config = ctx.obj.load_global()
+    policy = AccessPolicy(project_config, TeamResolver(config).resolve(project_config))
+    audit = AuditLog(project, SystemClock())
+    loop = TaskLoop(_engine(config, project_config, policy, audit), runner, project_config.run,
+                    policy, ConfidentialData(project, policy, runner), audit,
+                    WikiRecorder(SystemClock()))
     ledger = BeadsLedger(project, runner)
     tasks: Iterator[Task]
     if files:
@@ -271,7 +289,7 @@ def run(ctx: typer.Context,
         tasks = iter([find_task(ledger, task_id)])
     else:
         tasks = ready_tasks(ledger) if every else itertools.islice(ready_tasks(ledger), 1)
-    service = RunService(loop, runner, RunHistory(project, SystemClock()))
+    service = RunService(loop, RunHistory(project, SystemClock()))
     results = []
     for result in service.run(project, tasks, None if files else ledger):
         results.append(result)
@@ -282,6 +300,38 @@ def run(ctx: typer.Context,
         typer.echo("nothing is ready.")
     if not all(result.passed for result in results):
         raise typer.Exit(EXIT_UNFINISHED)
+
+
+def _engine(config: GlobalConfig, project: ProjectConfig, policy: AccessPolicy,
+            audit: AuditLog) -> Engine:
+    timeout = project.run.timeout_minutes * 60
+    if project.run.engine is EngineKind.OPENCODE:
+        return AgentEngine(OpenCodeAgent(SubprocessRunner()), policy, timeout)
+    return DirectEngine(ConfiguredRoleModels(policy, config, timeout),
+                        ContextBuilder(SubprocessRunner()), audit)
+
+
+@app.command()
+def access(ctx: typer.Context, path: Annotated[str | None, typer.Argument(
+        help="Show who may read and write this file.")] = None, project: Project = HERE) -> None:
+    """Show which role uses which model, where it runs, and what it may see."""
+    project_config = ctx.obj.load_project(project)
+    team = TeamResolver(ctx.obj.load_global()).resolve(project_config)
+    policy = AccessPolicy(project_config, team)
+    row = "{:<18} {:<34} {:<9} {}"
+    last = path or "confidential files"
+    typer.echo(row.format("role", "model", "zone", last))
+    for role, model in sorted(team.items()):
+        if path:
+            rights = [word for word, allowed in (("read", policy.may_read(role, path)),
+                                                 ("write", policy.may_write(role, path)))
+                      if allowed]
+            answer = " and ".join(rights) or "no access"
+        else:
+            answer = "cleared" if policy.cleared(role) else "never sent"
+        typer.echo(row.format(role, model.qualified_id, model.provider.zone, answer))
+    files = ConfidentialData(project, policy, SubprocessRunner()).files
+    typer.echo(f"{len(files)} confidential file(s) match {list(policy.confidential_patterns)}")
 
 
 def _existing(path: pathlib.Path) -> pathlib.Path:
@@ -310,6 +360,8 @@ def council(ctx: typer.Context, spec: pathlib.Path, project: Project = HERE) -> 
     if not project_config.council.enabled:
         raise ConfigError("the council is disabled in .servan.toml ([council].enabled = false)")
     team = TeamResolver(config).resolve(project_config)
+    if AccessPolicy(project_config, team).is_confidential(spec.as_posix()):
+        raise ConfigError(f"{spec} is confidential, and council voters are not cleared for it")
     boss = "boss" if "boss" in team else "orchestrator"
     backend = _council_backend(config.council, team, boss)
     minutes = CouncilEngine(backend, config.council, team).run(

@@ -3,10 +3,11 @@ import json
 
 import pytest
 
-from servan.agents import AgentError, OpenCodeAgent, Usage
+from servan.agents import AgentError, OpenCodeAgent
 from servan.config import ConfigError, ModelSpec, ProviderConfig
 from servan.council import AgentVoterBackend, CouncilError
 from servan.errors import ProcessError
+from servan.llm import Usage
 from servan.team import ResolvedModel
 
 MODEL = ResolvedModel.from_spec("a", ModelSpec(provider="opencode", id="m"),

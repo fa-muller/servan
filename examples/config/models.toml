@@ -1,6 +1,7 @@
 schema = 1
 
-# alias -> provider and model id. `ctx` is the context window; the warden ignores models without it.
+# alias -> provider and model id. servan fits its requests into `ctx`, which may be smaller than
+# what the model offers.
 # For Ollama it has to match OLLAMA_CONTEXT_LENGTH.
 [models]
 "local/coder"    = { provider = "ollama",    id = "qwen3.6:27b",      ctx = 32768 }
@@ -11,7 +12,8 @@ schema = 1
 "api/opus"       = { provider = "anthropic", id = "claude-opus-5-5",   ctx = 1_000_000 }
 "api/sonnet"     = { provider = "anthropic", id = "claude-sonnet-5-5", ctx = 1_000_000 }
 "api/haiku"      = { provider = "anthropic", id = "claude-haiku-5-5",  ctx = 1_000_000 }
-"api/glm"        = { provider = "zai",       id = "glm-5.2" }
-"api/kimi-code"  = { provider = "moonshot",  id = "kimi-k2.7-code" }
-"api/deepseek"   = { provider = "deepseek",  id = "deepseek-v4-pro" }
-"api/qwen-vl"    = { provider = "alibaba",   id = "qwen3-vl-plus" }
+"api/glm"        = { provider = "zai",       id = "glm-5.2",         ctx = 131_072 }
+"api/kimi-code"  = { provider = "moonshot",  id = "kimi-k2.7-code",  ctx = 131_072 }
+"api/deepseek"   = { provider = "deepseek",  id = "deepseek-flash",  ctx = 131_072 }
+"api/qwen"       = { provider = "alibaba",   id = "qwen3.8-flash",   ctx = 131_072 }
+"api/qwen-vl"    = { provider = "alibaba",   id = "qwen3-vl-plus",   ctx = 131_072 }

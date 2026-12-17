@@ -18,3 +18,11 @@ dist/
 # Evals
 evals/.cache/
 evals/dist/
+
+# Secrets
+.env
+.env.*
+!.env.example
+
+# Results of development tasks stay out of the reports
+evals/results/raw/*-dev.jsonl

@@ -5,7 +5,7 @@ COPY --from=node:22-slim /usr/local/lib/node_modules /usr/local/lib/node_modules
 RUN ln -s ../lib/node_modules/npm/bin/npm-cli.js /usr/local/bin/npm \
  && apt-get update && apt-get install -y --no-install-recommends git ca-certificates ripgrep \
  && rm -rf /var/lib/apt/lists/* \
- && npm install -g opencode-ai@1.18.15 @earendil-works/pi-coding-agent@1.10.0 \
+ && npm install -g opencode-ai@1.19.6 \
  && pip install --no-cache-dir pytest==9.1.1
 COPY dist/*.whl /tmp/
 RUN pip install --no-cache-dir /tmp/*.whl \

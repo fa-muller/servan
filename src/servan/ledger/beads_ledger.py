@@ -27,6 +27,9 @@ class BeadsLedger(TaskLedger):
     def claim(self, task_id: str) -> None:
         self._bd("update", task_id, "--claim")
 
+    def release(self, task_id: str) -> None:
+        self._bd("update", task_id, "--status", "open", "--assignee", "")
+
     def close(self, task_id: str, reason: str) -> None:
         self._bd("close", task_id, "--reason", reason)
 

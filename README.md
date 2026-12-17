@@ -1,62 +1,102 @@
 # servan
 
-[![CI](https://github.com/fablukm/servan/actions/workflows/ci.yml/badge.svg)](https://github.com/fablukm/servan/actions/workflows/ci.yml)
-
-servan sets up a team of coding agents for a repository and keeps it in check. The agents run in
-[OpenCode](https://opencode.ai), on local models through [Ollama](https://ollama.com) or on
-hosted ones, and take their tasks from [Beads](https://github.com/gastownhall/beads).
+servan runs coding agents under rules they cannot break. Each role has its own model and its own
+rights: a cloud model writes the application, while only a model in your own network gets to see
+customer data.
 
 In Swiss folklore, a *servan* is a house spirit that keeps the household running.
 
 ## Why
 
-Role prompts are the easy part of a multi-agent setup. The trouble starts around them: contexts
-fill up, agents forget what was decided, a new model does worse than the old one, and a
-design debate between agents never ends. servan handles these with ordinary code, so the result
-does not depend on a model remembering an instruction.
+Teams want to use strong cloud models and still keep personal data in the house. With an agent that
+has a shell, that rule is a sentence in a prompt. The agent can open any file, and a failing test
+prints the customer it stumbled over straight into the next request.
 
-| Problem | What servan does |
+servan takes a different route. The model gets no tools. servan decides what goes into each
+request, runs the tests itself, and checks every change before it lands. So it can enforce rules
+that a prompt can only ask for:
+
+| Rule | How servan enforces it |
 |---|---|
-| Each project has its own copy of the model settings | Layered TOML, rendered by `sync`; `sync --check` finds drift |
-| Agents forget between sessions | A wiki with typed pages and a task ledger in git, checked by `lint` |
-| A context fills up in the middle of a task | `watch` asks for a progress note, then replaces the session and names the task to resume |
-| An agent says it is done when it is not | `run` needs a test that failed before the work and passes after it |
-| A model swap makes things worse | `canary` runs both models on known tasks in separate worktrees |
-| Nobody can settle a contested design | `council` collects independent votes, limits the rounds and hands a deadlock to you |
-| House rules exist only in prompts | `check` enforces the ones a program can check |
-| An agent meets an unfamiliar codebase | `survey` collects facts first, and agents mark their own conclusions as hypotheses |
+| Confidential files only reach cleared roles | Others work in a copy of the project without these files, and their requests do not mention them |
+| Cleared roles need a model in your own network | A role cleared for confidential data whose provider is external is a configuration error, and nothing starts |
+| Values do not leak through test output | Names, addresses and ids from confidential files are masked in every request to a role without clearance |
+| Values do not leak into the code | A change that contains them is undone and logged |
+| Each role writes only where it may | Anything else is undone; existing tests and the rules themselves are always off limits |
+| An agent cannot declare itself done | A test has to fail before the work and pass after it |
+| You can prove it | `sent.jsonl` lists each request with its files, model and location, `refused.jsonl` each refused write |
 
-## How it fits together
+## Example
 
-```mermaid
-flowchart LR
-    you((you)) <-- "scope, approval" --> product
-    you -- "go" --> run([servan run])
-    subgraph opencode [OpenCode]
-        product
-        tester
-        engineer
-        librarian
-    end
-    product -- backlog --> beads[(Beads)]
-    beads -- "one task at a time" --> run
-    run -- "failing tests" --> tester
-    run -- "until they pass" --> engineer
-    librarian --> wiki[(wiki)]
-    config[TOML layers] --> sync([servan sync]) --> opencode
-    watch([servan watch]) -- "context, cost" --> opencode
-    wiki --> gates([lint, check, council, canary]) -- "exit codes" --> you
+```toml
+# .servan.toml
+profile = "mixed"
+
+[run]
+check = "python -m pytest -q"
+
+[data]
+confidential = ["data/*"]
+identifying = ["customer_id", "full_name", "email", "phone"]
+
+[entitlements.data-engineer]
+confidential = true
+write = ["shop/customers.py"]
 ```
 
-You plan with `product`. Then `servan run` takes one task at a time: a tester writes tests that
-fail, an engineer works until they pass, and servan commits the result or blocks the task. Agents
-never talk to each other; what is worth keeping goes into the ledger or the wiki. Commits stay
-local until you push them.
+```console
+$ servan access
+role               model                              zone      confidential files
+data-engineer      house/qwen3.8-flash                local     cleared
+engineer           deepseek/deepseek-flash            external  never sent
+tester             deepseek/deepseek-flash            external  never sent
+1 confidential file(s) match ['data/*']
 
-The template ships eleven roles: product, orchestrator, architect, engineer, tester, reviewer,
-data, designer, researcher, librarian and surveyor.
+$ servan run --file tasks/1-load-customers.md --file tasks/2-count-countries.md
+1-load-customers: done in 5 attempt(s); 4 test(s) that failed before pass now
+2-count-countries: done in 1 attempt(s); 2 test(s) that failed before pass now
+```
 
-## Try it
+The output of `servan run` is from a test with Gemma 4 E4B, a small model on a 6 GB graphics card, as
+data engineer. Three times it tried to copy values from the customer file into the code. servan
+refused, and the fifth attempt passed. DeepSeek did the second task without receiving the file.
+
+The complete example with invented customers is in
+[examples/customer-data](examples/customer-data/README.md).
+
+## How it works
+
+```mermaid
+flowchart TD
+    task["task with a role"] --> red{"does its check<br/>fail already?"}
+    red -- no --> tester["tester writes<br/>failing tests"] --> context
+    red -- yes --> context
+    subgraph servan
+        context["choose files the role may read,<br/>mask confidential values"]
+        judge["undo forbidden changes,<br/>run the check"]
+    end
+    context -- "one request" --> model["model of the role<br/>local or cloud"]
+    model -- "files as text" --> judge
+    judge -- "first failure" --> context
+    judge -- passes --> commit["commit, wiki page,<br/>close the task"]
+    judge -- "attempts used up" --> human["task blocked,<br/>best state on a branch"]
+    contested["contested spec"] --> council["council: independent votes,<br/>limited rounds"] --> human
+```
+
+Every attempt is a single request, built from the repository and cut to the model's context size.
+There is no conversation that fills up, so nothing gets forgotten or compacted. An attempt that
+makes more tests fail is undone. When a model gets stuck, servan asks for the cause before it asks
+for code again.
+
+For models that work well on their own, `engine = "opencode"` hands each attempt to
+[OpenCode](https://opencode.ai) instead. An agent with a shell cannot be kept from reading a file,
+so servan refuses to combine it with confidential data.
+
+For decisions that are expensive to reverse, `servan council` puts a spec to a vote: several
+roles judge it independently, each may block only in its own field, and after a fixed number of rounds
+the open question goes to you.
+
+## Install
 
 ```bash
 git clone https://github.com/fablukm/servan.git && cd servan
@@ -65,89 +105,81 @@ mkdir -p ~/.config/servan
 cp -r examples/config/*.toml examples/standards examples/library ~/.config/servan/
 ```
 
-Two commands need neither a model nor any setup in the target repository:
-
-```bash
-cd some-repo
-servan survey            # inventory in raw/survey/: languages, dependencies, hot spots, TODOs
-servan init --dry-run    # what adopting servan would add
-```
-
-A project's configuration is short:
-
-```toml
-profile = "local-36gb"
-standards = ["base", "react-typescript"]
-
-[team]
-skills = ["react-quality"]
-```
-
-`servan sync` turns it into OpenCode files, and `--check` notices when someone edits them by hand:
-
-```console
-$ servan sync
-  default model ollama/qwen3.6:27b
-  architect -> ollama/deepseek-r1:32b
-  engineer -> ollama/qwen3.6:27b
-  reviewer -> ollama/glm-4.7-flash
-  ...
-  standards: base, react-typescript
-  library skill react-quality installed
-8 of 14 artifacts updated.
-
-$ servan sync --check
-drift: .opencode/agent/reviewer.md (reviewer -> ollama/glm-4.7-flash)
-$ echo $?
-3
-```
-
-[Getting started](docs/getting-started.md) covers new projects, adopting an existing repository
-and removing servan again.
+[Getting started](docs/getting-started.md) covers models, new projects and adopting an existing
+repository.
 
 ## Commands
 
 | Command | Purpose |
 |---|---|
-| `servan new NAME` | Create a project from the template |
-| `servan init` | Add servan to an existing repository without changing its files |
-| `servan survey` | Take inventory of a repository |
-| `servan sync` | Render the configuration into the project |
-| `servan standards` | List the house rules and preview how they merge |
-| `servan library` | Manage reusable agents and skills, including Claude Code skills |
 | `servan run` | Work on the next task until its check passes, then commit it |
-| `servan status` | Publish the task ledger as a wiki page or JSON |
+| `servan access [PATH]` | Show which role uses which model, where it runs and what it may see |
+| `servan init` | Add servan to an existing repository without changing its files |
+| `servan new NAME` | Create a project from the template |
+| `servan sync` | Render the configuration into the project; `--check` finds drift |
+| `servan survey` | Take inventory of a repository, without a model |
+| `servan check` | Enforce house rules: forbidden literals, lockfile, linter config |
 | `servan lint` | Check the wiki's frontmatter and links |
-| `servan check` | Enforce forbidden literals, lockfile and linter config |
 | `servan council SPEC` | Put a contested spec to a vote |
 | `servan canary ROLE MODEL` | Compare a model with the current one on golden tasks |
-| `servan watch` | Guard context budgets and export Prometheus metrics |
-| `servan cost` | Price the project's token usage per role and model |
+| `servan status` | Publish the task ledger as a wiki page or JSON |
+| `servan standards` | List the house rules and preview how they merge |
+| `servan library` | Manage reusable agents and skills, including Claude Code skills |
+| `servan watch` | Guard the context of OpenCode sessions and export Prometheus metrics |
+| `servan cost` | Price the token usage of OpenCode sessions |
 
-Each failure has its own [exit code](docs/architecture.md#exit-codes), so the commands work in git
-hooks and CI.
+Tasks come from markdown files or from [Beads](https://github.com/gastownhall/beads). Each kind of
+failure has its own [exit code](docs/architecture.md#exit-codes), so the commands work in CI.
 
-## Does it help?
+## Evaluation
 
-That depends on the model, and the repository measures it instead of claiming it. The
-[evals](evals/README.md) give servan, plain OpenCode and pi the same model and the same tasks, and
-grade them with tests the agents never see.
+Do the rules cost quality? Both tools worked on 12 Python exercises from the
+[polyglot benchmark](https://github.com/Aider-AI/polyglot-benchmark), drawn at random, twice each, with
+`qwen3.8-flash`. They saw every second test and were graded with all of them.
+
+| | Solved | Hidden tests passed | Tokens read per run | Tokens written per run | List price, 24 runs |
+|---|---|---|---|---|---|
+| servan | 19 of 24 | 97% | 2,100 | 9,700 | $0.12 |
+| OpenCode | 22 of 24 | 99% | 67,200 | 3,400 | $0.11 |
+
+servan solved slightly fewer, and the difference could be chance: the 95% interval for solved tasks
+runs from 25 points fewer to equal. Four of its five misses failed the same two exercises, by one
+hidden test or by five. Its model read about 30 times less, since there is no agent loop, and wrote
+more, since every attempt sends complete files.
+
+So servan is not the better programmer. Choose it when a project has data that must stay in the house,
+or when you need evidence of what a model has seen. [The method](evals/README.md) and the raw data
+are in `evals/`.
 
 ## Design decisions
 
-The reasoning behind the design is in short decision pages. These are a good place to start:
+Each page gives the context, the decision and what it costs:
 
-- [Keep the deterministic parts out of the model](wiki/decisions/deterministic-shell.md)
+- [Confidential data needs clearance and a local model](wiki/decisions/confidential-data.md)
+- [Small models write code, servan does the rest](wiki/decisions/small-models-write-code-only.md)
 - [A command decides when a task is done](wiki/decisions/code-decides-done.md)
 - [Vote on contested specs, with lanes and a limit](wiki/decisions/council-with-lanes.md)
-- [Collect facts before asking a model](wiki/decisions/facts-before-judgment.md)
-- [The warden acts only when it is certain](wiki/decisions/warden-acts-when-certain.md)
-- [Check external tools against the real thing](wiki/decisions/verify-external-tools.md), with the
-  bugs that only showed up that way
+- [Check external tools against the real thing](wiki/decisions/verify-external-tools.md)
 
-All of them are listed in the [wiki index](wiki/index.md). The structure of the code is described
-in [architecture](docs/architecture.md), and the TOML files in
-[configuration](docs/configuration.md).
+The [wiki index](wiki/index.md) lists all of them. The code is described in
+[architecture](docs/architecture.md), the TOML files in [configuration](docs/configuration.md).
+
+## Limitations
+
+- servan controls what it sends and what it commits. It runs the code a model has written, with your
+  permissions, in order to test it. Malicious code could read files on its own, so use a container
+  for models you do not trust.
+- Masking works on text files. Values inside PDFs, images, spreadsheets or databases are not
+  known to servan. The files themselves are still withheld.
+- A name that appears in a confidential file and is also an ordinary word of the project is not
+  masked.
+- The rules hold for `servan run`. An interactive OpenCode session in the same folder is not bound by
+  them.
+- `run` works on one task at a time.
+
+Planned next: labels for more than two levels of confidentiality, tasks in parallel, and a container
+for running the checks. The full list of limits is in
+[architecture](docs/architecture.md#known-limits).
 
 ## Development
 
@@ -158,14 +190,12 @@ uv run ruff check
 uv run mypy
 ```
 
-CI runs the same checks on Linux, Windows and macOS. The tests use git but need no network, no
-model and neither `bd` nor `opencode`.
+The tests need git and nothing else: no network,
+model, `bd` or `opencode`. The confidentiality tests start a local and an external model server
+and compare every byte the external one receives with the confidential values.
 
-The repository uses its own tools: `servan lint` checks the [wiki](wiki/index.md), and tasks are
-tracked in Beads. It is set up for [Claude Code](https://claude.com/claude-code), with the working
-rules in [CLAUDE.md](CLAUDE.md) and a project skill that takes a task from claim to commit.
-
-Current limits are listed at the [end of the architecture page](docs/architecture.md#known-limits).
+The repository is set up for [Claude Code](https://claude.com/claude-code), with the working rules in
+[CLAUDE.md](CLAUDE.md).
 
 ## License
 

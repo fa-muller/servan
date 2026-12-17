@@ -1,4 +1,4 @@
-from .base import AgentError, AgentReply, CodingAgent, Usage
+from .base import AgentError, AgentReply, CodingAgent
 from .opencode_agent import OpenCodeAgent
 
-__all__ = ["AgentError", "AgentReply", "CodingAgent", "OpenCodeAgent", "Usage"]
+__all__ = ["AgentError", "AgentReply", "CodingAgent", "OpenCodeAgent"]

@@ -5,7 +5,7 @@ import abc
 from datetime import datetime
 from enum import StrEnum
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, JsonValue
 
 from ..errors import ServanError
 
@@ -30,6 +30,8 @@ class TaskRecord(BaseModel):
     description: str = ""
     acceptance_criteria: str = ""
     issue_type: str = "task"
+    labels: tuple[str, ...] = ()
+    metadata: dict[str, JsonValue] = {}
     status: str = ""
     priority: int | None = None
     closed_at: datetime | None = None
@@ -47,6 +49,10 @@ class TaskLedger(abc.ABC):
     @abc.abstractmethod
     def claim(self, task_id: str) -> None:
         """Mark a task as being worked on."""
+
+    @abc.abstractmethod
+    def release(self, task_id: str) -> None:
+        """Give a claimed task back to the queue."""
 
     @abc.abstractmethod
     def close(self, task_id: str, reason: str) -> None: ...

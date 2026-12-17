@@ -7,7 +7,7 @@ from typer.testing import CliRunner
 from servan.cli import app
 from servan.config import ModelPrice
 from servan.observability import AgentSession
-from servan.observability.cost import summarize, usage_cost
+from servan.observability.cost import summarize
 
 PRICE = ModelPrice(input_per_m=2.0, output_per_m=10.0, cached_per_m=0.5)
 
@@ -21,19 +21,13 @@ def _session(project="proj", role="engineer", alias="api/sonnet", tokens_in=0,
 
 def test_usage_cost_is_cached_aware():
     # (800k * 2 + 200k * 0.5 + 500k * 10) / 1M
-    cost = usage_cost(tokens_in=800_000, tokens_out=500_000,
-                        tokens_cached=200_000, price=PRICE)
+    cost = PRICE.cost(tokens_in=800_000, tokens_out=500_000, tokens_cached=200_000)
     assert cost == 6.7
 
 
 def test_usage_cost_without_cached_rate_bills_input_rate():
     price = ModelPrice(input_per_m=2.0, output_per_m=10.0)
-    assert usage_cost(tokens_in=600_000, tokens_out=0,
-                        tokens_cached=400_000, price=price) == 2.0
-
-
-def test_usage_cost_without_price_is_none():
-    assert usage_cost(tokens_in=1, tokens_out=1, tokens_cached=0, price=None) is None
+    assert price.cost(tokens_in=600_000, tokens_out=0, tokens_cached=400_000) == 2.0
 
 
 def test_summarize_groups_and_sorts_deterministically():

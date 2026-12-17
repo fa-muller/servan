@@ -8,7 +8,6 @@ Does servan get more work done than the agent it drives, with the same model?
 |---|---|
 | `opencode` | One `opencode run` with the task and the command that checks the project |
 | `opencode-split` | The same, with a new session for each task of a backlog |
-| `pi` | One `pi -p` with the same prompt |
 | `servan` | `servan init`, `servan sync`, then `servan run` on the same tasks |
 
 `opencode-split` separates two effects: it has servan's fresh sessions but none of its checks and
@@ -39,26 +38,49 @@ earlier ones, so the suite also catches regressions.
 
 ## Run them
 
-You need Docker and a model. OpenCode's free models work without an account, for the OpenCode and
-servan arms only:
+You need Docker and an API key. Copy `.env.example` to `.env`, fill in the keys you have, and check
+them:
 
 ```bash
-uv run python evals/run.py backlog --model opencode/deepseek-v4.1-flash-free --trials 3
+uv run python evals/check_keys.py
+uv run python evals/run.py exercises --model alibaba/qwen3.8-flash --trials 2
+uv run python evals/run.py backlog --model alibaba/qwen3.8-flash --trials 3
+uv run python evals/report.py evals/results/raw/*.jsonl
 ```
 
-With a model on your own machine all arms can take part. For llama.cpp:
+The providers are `alibaba`, `deepseek`, `mistral` and `tinker`. Interrupted runs continue where they
+stopped. The containers receive the key, so use one with a spending limit.
 
-```bash
-llama-server -m gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf -c 65536 -np 1 --jinja --alias gemma-4-e4b
-MODEL_URL=http://host.docker.internal:8080/v1 MODEL_CTX=65536 \
-  uv run python evals/run.py exercises --model local/gemma-4-e4b --arms opencode,pi,servan
-```
+## Results
 
-Summarise with `uv run python evals/report.py evals/results/raw/*.jsonl`. Interrupted runs
-continue where they stopped.
+December 2026, OpenCode 1.19.6, `qwen3.8-flash` with its default reasoning. The 12 exercises were
+drawn at random (seed 0) from the 29 that had not been used to develop servan. Two things changed
+after watching the first few of these runs, and servan's runs were then repeated: its own project
+files no longer go into requests, and the final review became optional.
 
-## First observation
+### exercises, alibaba/qwen3.8-flash
 
-On the backlog, `deepseek-v4.1-flash` in plain OpenCode passed all 93 hidden tests in its first
-trial, and so did `opencode-split`. With a model that strong, the suite leaves nothing for servan
-to improve. Results for smaller local models follow.
+12 task(s), medians for tokens.
+
+| Arm | Runs | Solved (95% interval) | Hidden tests passed | Wrongly reported as done | Tokens read | Tokens written |
+|---|---|---|---|---|---|---|
+| opencode | 24 | 22 (74% to 98%) | 99% | 2 | 57,001 | 2,236 |
+| servan | 24 | 19 (60% to 91%) | 97% | 5 | 1,996 | 5,620 |
+
+servan against opencode, solved tasks: -12 points (95% interval -25 to +0).
+
+servan against opencode, hidden tests passed: -2 points (95% interval -4 to +0).
+
+Run times are not reported. OpenCode took between 35 and 520 seconds for comparable work on the
+four-core machine used here, for a reason we did not find, so they would say more about the setup
+than about the tools.
+
+**Backlog.** Plain OpenCode passed all 93 hidden tests in both trials with `qwen3.8-flash`, and in
+one with DeepSeek V4.1 Flash. There is no result for servan yet: it writes tests for each of the eight
+tasks first, which takes this model several minutes per task, and no run had finished when this was
+written.
+
+**Small models.** In single trials with Gemma 4 E4B (4B parameters, 6 GB graphics card) on one
+exercise, OpenCode and pi reported success and passed no hidden test, while servan passed 27 of 31.
+The model's reasoning was switched on for the first two and off for servan, so this is an
+observation and no comparison. It is the reason the direct engine exists.

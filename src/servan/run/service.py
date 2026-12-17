@@ -4,33 +4,36 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
-from ..abstractions import ProcessRunner
-from ..errors import ConfigError
+from ..errors import ConfigError, ServanError
 from ..ledger.base import TaskLedger, TaskRecord
+from ..tasks import Task
 from .history import RunHistory
-from .loop import TaskLoop, TaskResult
-from .prompts import tail
-from .task import Task
-from .workspace import Workspace
+from .loop import TaskLoop
+from .result import TaskResult
 
 BACKLOG_PRIORITY = 4
+NOTE_LIMIT = 4_000
 
 
 class RunService:
-    def __init__(self, loop: TaskLoop, runner: ProcessRunner, history: RunHistory) -> None:
+    def __init__(self, loop: TaskLoop, history: RunHistory) -> None:
         self._loop = loop
-        self._runner = runner
         self._history = history
 
     def run(self, root: Path, tasks: Iterable[Task],
             ledger: TaskLedger | None = None) -> Iterator[TaskResult]:
         """Yield each result as soon as its commits are on the user's branch."""
-        with Workspace(root, self._runner) as workspace:
+        with self._loop.open(root) as workspace:
             self._loop.prepare(workspace)
             for task in tasks:
                 if ledger:
                     ledger.claim(task.id)
-                result = self._loop.run(workspace, task)
+                try:
+                    result = self._loop.run(workspace, task)
+                except ServanError:
+                    if ledger:
+                        ledger.release(task.id)
+                    raise
                 if result.passed:
                     workspace.land()
                 self._history.add(result)
@@ -66,4 +69,4 @@ def _record(ledger: TaskLedger, result: TaskResult) -> None:
         ledger.close(result.task.id, f"servan run: {result.summary}")
     else:
         ledger.block(result.task.id,
-                     f"servan run: {result.summary}. Last output:\n{tail(result.failure)}")
+                     f"servan run: {result.summary}. Last output:\n{result.failure[-NOTE_LIMIT:]}")
