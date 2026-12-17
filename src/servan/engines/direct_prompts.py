@@ -37,6 +37,14 @@ Do not write code yet. Follow the input of the failing test through the present 
 until you reach the line where the result goes wrong. Then say what has to change there, and why
 the last attempts did not help. At most ten sentences."""
 
+RECONSIDER = """\
+# Is the test right?
+
+You wrote the failing test, and several attempts to satisfy it did not succeed. Find the sentence
+of the task that the expected value follows from, and work the value out again from that sentence.
+If the test is right, answer only with the word COMPLETE. If the value is wrong, correct it. If no
+sentence of the task demands it, delete this test. Leave all other tests as they are."""
+
 REVIEW = """\
 # Last check
 

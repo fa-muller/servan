@@ -9,7 +9,8 @@ from ..errors import ConfigError, ServanError
 from ..ledger.base import TaskLedger, TaskRecord
 from ..tasks import Task
 from .history import RunHistory
-from .loop import TaskLoop, TaskResult
+from .loop import TaskLoop
+from .result import TaskResult
 from .workspace import Workspace
 
 BACKLOG_PRIORITY = 4

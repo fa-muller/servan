@@ -30,14 +30,28 @@ class AgentEngine(Engine):
         """A coding agent has read the task and run the check itself."""
         return EngineReport(Usage())
 
+    def reconsider(self, assignment: Assignment, root: Path) -> EngineReport:
+        return self._run(_reconsider(assignment), assignment, root)
+
     def work(self, assignment: Assignment, root: Path) -> EngineReport:
         prompt = _tester(assignment) if assignment.role is Role.TESTER else _engineer(assignment)
+        return self._run(prompt, assignment, root)
+
+    def _run(self, prompt: str, assignment: Assignment, root: Path) -> EngineReport:
         try:
             reply = self._agent.work(prompt, root, self._models[assignment.role],
                                      assignment.role, self._timeout)
         except AgentError as exc:
             return EngineReport(Usage(), str(exc))
         return EngineReport(reply.usage)
+
+
+def _reconsider(assignment: Assignment) -> str:
+    return (f"You wrote tests for this task.\n\n{_task(assignment)}\n\nSeveral attempts to "
+            f"implement it did not satisfy them:\n```\n{assignment.verdict.output[-OUTPUT_LIMIT:]}"
+            "\n```\n\nCheck the failing tests against the wording of the task. Correct an expected "
+            "value that is wrong and delete a test that no sentence demands. If the tests are "
+            "right, change nothing. Do not touch the implementation and do not commit.")
 
 
 def _tester(assignment: Assignment) -> str:
