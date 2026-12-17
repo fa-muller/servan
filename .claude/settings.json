@@ -1,0 +1,36 @@
+{
+  "$schema": "https://json.schemastore.org/claude-code-settings.json",
+  "permissions": {
+    "allow": [
+      "Bash(uv run pytest *)",
+      "Bash(uv run ruff *)",
+      "Bash(uv run mypy *)",
+      "Bash(uv run servan lint *)",
+      "Bash(uv run servan check *)",
+      "Bash(uv run servan status *)",
+      "Bash(bd ready *)",
+      "Bash(bd show *)",
+      "Bash(bd list *)",
+      "Bash(bd update *)",
+      "Bash(bd close *)",
+      "Bash(bd export *)"
+    ],
+    "ask": [
+      "Bash(git push *)",
+      "Bash(git tag *)",
+      "Bash(bd dolt push *)",
+      "Bash(bd sync *)"
+    ],
+    "deny": [
+      "Bash(uv publish *)",
+      "Bash(twine *)",
+      "Edit(/wiki/status.md)",
+      "Edit(/.beads/issues.jsonl)"
+    ]
+  },
+  "hooks": {
+    "SessionStart": [
+      { "hooks": [{ "type": "command", "command": "bd prime" }] }
+    ]
+  }
+}
