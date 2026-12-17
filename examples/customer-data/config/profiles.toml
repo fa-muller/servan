@@ -1,7 +1,11 @@
 schema = 1
 
 [profiles.mixed]
-orchestrator  = "cloud/flash"
-engineer      = "cloud/flash"
-tester        = "cloud/flash"
+architect     = "cloud/fable"
+tester        = "cloud/opus"
+engineer      = "cloud/sonnet"
 data-engineer = "house/qwen"
+orchestrator  = "cloud/sonnet"    # phrases the question for you if the council cannot agree
+
+[council]
+voters = ["engineer", "tester"]

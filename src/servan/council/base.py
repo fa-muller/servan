@@ -32,9 +32,13 @@ class VoterBackend(abc.ABC):
 
 
 def parse_vote(reply: str, voter: ResolvedModel, agent: str, lane: str) -> Vote:
-    """A model may claim to be someone else, so the caller's agent and lane win."""
+    """The JSON may sit in a sentence or a code block, as not every server enforces the format.
+
+    A model may claim to be someone else, so the caller's agent and lane win.
+    """
+    answer = reply[reply.find("{"):reply.rfind("}") + 1]
     try:
-        return Vote.model_validate({**json.loads(reply), "agent": agent, "lane": lane})
+        return Vote.model_validate({**json.loads(answer), "agent": agent, "lane": lane})
     except (TypeError, json.JSONDecodeError, ValidationError) as exc:
         raise CouncilError(f"vote from {voter.qualified_id} does not fit the schema: "
                            f"{exc}") from exc

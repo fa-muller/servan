@@ -9,6 +9,8 @@ import typer.main
 
 from servan.cli import app
 from servan.config import ConfigLoader, ProjectConfig, StandardsLoader
+from servan.config.provider import Zone
+from servan.governance import AccessPolicy
 from servan.library import LibraryLoader
 from servan.team import TeamResolver
 
@@ -57,6 +59,18 @@ def test_example_config_resolves_every_shipped_role():
     for profile in config.profiles:
         team = TeamResolver(config).resolve(ProjectConfig(profile=profile))
         assert roles <= team.keys(), profile
+
+
+def test_customer_example_clears_only_the_local_model():
+    example = EXAMPLES / "customer-data"
+    project = ProjectConfig.model_validate(
+        tomllib.loads((example / "project/.servan.toml").read_text(encoding="utf-8")))
+    config = ConfigLoader(example / "config").load_global()
+    team = TeamResolver(config).resolve(project)
+    policy = AccessPolicy(project, team)
+    assert {"architect", *config.council.voters} <= team.keys()
+    assert [role for role in team if policy.cleared(role)] == ["data-engineer"]
+    assert [role for role in team if team[role].provider.zone is Zone.LOCAL] == ["data-engineer"]
 
 
 def test_readme_lists_every_command():

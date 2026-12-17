@@ -80,6 +80,21 @@ def test_openai_vote_reads_key_from_env(monkeypatch):
     assert sent["payload"]["response_format"]["json_schema"]["schema"]["title"] == "Vote"
 
 
+def test_openai_vote_from_a_server_that_ignores_the_response_format(monkeypatch):
+    sent = {}
+    monkeypatch.setenv("SERVAN_TEST_KEY", "sekret")
+
+    def fake_post(url, payload, headers=None, timeout=120):
+        sent.update(payload)
+        text = f"Here is my vote:\n```json\n{json.dumps(VOTE_PAYLOAD)}\n```"
+        return {"choices": [{"message": {"content": text}}]}
+
+    monkeypatch.setattr(http, "post_json", fake_post)
+    vote = OpenAICompatibleVoterBackend(API).vote(_model(API), "reviewer", "lane", "spec", None)
+    assert vote.agent == "reviewer"
+    assert "steelman_against" in sent["messages"][0]["content"]
+
+
 def test_openai_missing_key_env_fails_loud(monkeypatch):
     monkeypatch.delenv("SERVAN_TEST_KEY", raising=False)
     with pytest.raises(ConfigError, match="SERVAN_TEST_KEY"):
