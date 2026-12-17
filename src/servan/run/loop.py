@@ -1,25 +1,27 @@
 """Works on one task until the project's check passes or the attempts run out.
 
-Code decides what is done. The agent never reports success; it only changes files.
+Code decides what is done. The engine only changes files; servan removes what the role may not
+write, runs the check, keeps the best state and reports the current failure to the next attempt.
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from ..abstractions import ProcessRunner
-from ..agents import AgentError, CodingAgent, Usage
 from ..config.project_config import RunConfig
+from ..engines import Assignment, Engine
 from ..errors import ConfigError, MissingToolError, ProcessError
-from ..files import is_test_path
+from ..governance import AuditLog, EntitlementPolicy, Role
+from ..llm import Usage
 from ..logging_setup import get_logger
-from ..team.resolver import Team
-from .prompts import engineer_prompt, tester_prompt
-from .task import Task
+from ..tasks import Task, Verdict, read_failure
+from .record import TaskRecorder
 from .workspace import Workspace
 
 _log = get_logger("run.loop")
 
-TESTER_TRIES = 2
+TESTER_TRIES = 3
+PATIENCE = 4
 
 
 @dataclass(frozen=True, slots=True)
@@ -28,28 +30,39 @@ class TaskResult:
     passed: bool
     attempts: int
     usage: Usage
-    proven: bool
+    proof: tuple[str, ...] = ()
     failure: str = ""
 
     @property
     def summary(self) -> str:
         if not self.passed:
             return f"not done after {self.attempts} attempt(s)"
-        proof = "tests failed before, pass now" if self.proven else "no test failed before the work"
+        proof = (f"{len(self.proof)} test(s) that failed before pass now" if self.proof
+                 else "no test failed before the work")
         return f"done in {self.attempts} attempt(s); {proof}"
 
 
+@dataclass(frozen=True, slots=True)
+class _State:
+    """The best version so far: a commit in the worktree and what the check says about it."""
+    commit: str
+    verdict: Verdict
+
+
 class TaskLoop:
-    def __init__(self, agent: CodingAgent, runner: ProcessRunner, team: Team,
-                 settings: RunConfig) -> None:
+    def __init__(self, engine: Engine, runner: ProcessRunner, settings: RunConfig,
+                 policy: EntitlementPolicy, audit: AuditLog, recorder: TaskRecorder) -> None:
         if not settings.check:
             raise ConfigError('set [run] check = "..." in .servan.toml: the command that has to '
                               "pass for a task to count as done")
-        self._agent = agent
+        self._engine = engine
         self._runner = runner
-        self._team = team
         self._settings = settings
         self._check = settings.check
+        self._attempts = settings.attempts or engine.default_attempts
+        self._policy = policy
+        self._audit = audit
+        self._recorder = recorder
 
     def prepare(self, workspace: Workspace) -> None:
         if self._settings.setup:
@@ -58,71 +71,120 @@ class TaskLoop:
     def run(self, workspace: Workspace, task: Task) -> TaskResult:
         start = workspace.head()
         usage = Usage()
-        failure = self._judge(workspace)
-        if failure is None:
-            usage += self._write_tests(workspace, task)
-            failure = self._judge(workspace)
-        proven = failure is not None
-        protected = workspace.test_files()
+        before = self._judge(workspace)
+        if before.passed:
+            usage = self._write_tests(workspace, task, before)
+            before = self._judge(workspace)
+        result = self._implement(workspace, task, before)
+        if not result.passed:
+            workspace.reset(start)
+        return replace(result, usage=usage + result.usage)
 
-        failure = None
-        for attempt in range(1, self._settings.attempts + 1):
-            trouble = "The check passes, but no file was changed."
-            try:
-                usage += self._ask("engineer", engineer_prompt(task, self._check, failure),
-                                   workspace)
-            except AgentError as exc:
-                # An agent can crash or hang after doing the work, so the check still decides.
-                trouble = str(exc)
-                _log.warning("%s attempt %d: %s", task.id, attempt, exc)
-            workspace.restore([rel for rel in workspace.changed_files() if rel in protected])
-            failure = self._judge(workspace)
+    def _implement(self, workspace: Workspace, task: Task, before: Verdict) -> TaskResult:
+        base = _State(workspace.head(), before)
+        best, usage, note, stuck = base, Usage(), "", 0
+        all_refused: set[str] = set()
+        tests = frozenset(workspace.test_files())
+        proof = tuple(failure.test for failure in before.failures) or (
+            () if before.passed else ("the check as a whole",))
+
+        def may_write(rel: str) -> bool:
+            return self._policy.allows(Role.ENGINEER, rel, tests)
+
+        for attempt in range(1, self._attempts + 1):
+            assignment = Assignment(Role.ENGINEER, task, self._check, best.verdict, may_write, note,
+                                    tuple(workspace.changed_since(base.commit)))
+            report = self._engine.work(assignment, workspace.path)
+            usage += report.usage
+            refused = self._enforce(workspace, assignment)
+            all_refused |= set(refused)
             if not workspace.changed_files():
-                failure = trouble if failure is None else f"{trouble}\n\n{failure}"
-            _log.info("%s attempt %d: %s", task.id, attempt, "failed" if failure else "passed")
-            if failure is None:
-                workspace.commit(f"[{task.id}] {task.title}")
-                return TaskResult(task, True, attempt, usage, proven)
-        workspace.reset(start)
-        return TaskResult(task, False, self._settings.attempts, usage, proven, failure or "")
-
-    def _write_tests(self, workspace: Workspace, task: Task) -> Usage:
-        """Commit tests that fail now. Without any, the task goes ahead unproven."""
-        usage = Usage()
-        problem = None
-        before = workspace.head()
-        for _ in range(TESTER_TRIES):
-            workspace.reset(before)
-            try:
-                usage += self._ask("tester", tester_prompt(task, self._check, problem), workspace)
-            except AgentError as exc:
-                problem = str(exc)
+                note = report.problem or _refusal(refused) or "No file was changed."
+                _log.info("%s attempt %d: nothing to judge, %s", task.id, attempt, note)
                 continue
-            changed = workspace.changed_files()
-            workspace.restore([rel for rel in changed if not is_test_path(rel)])
+            verdict = self._judge(workspace)
+            _log.info("%s attempt %d: %s", task.id, attempt, _describe(verdict))
+            if verdict.passed:
+                self._recorder.record(workspace, task, base.commit, proof, attempt,
+                                      self._engine.model_names, tuple(sorted(all_refused)))
+                workspace.amend_since(base.commit, f"[{task.id}] {task.title}")
+                return TaskResult(task, True, attempt, usage, proof)
+            improved = best.verdict.worse_than(verdict)
+            stuck = 0 if improved else stuck + 1
+            if verdict.worse_than(best.verdict):
+                workspace.reset(best.commit)
+                note = _undone(verdict, best.verdict)
+            else:
+                workspace.commit(f"[{task.id}] attempt {attempt}")
+                best, note = _State(workspace.head(), verdict), _refusal(refused)
+            if stuck >= PATIENCE and best.commit != base.commit:
+                # The same few tests keep failing. A different approach needs a clean start.
+                workspace.reset(base.commit)
+                best, stuck = base, 0
+                note = ("Several attempts with the same approach failed, so the files are back in "
+                        "their original state. Solve the task in a different way.")
+        return TaskResult(task, False, self._attempts, usage, (),
+                          note if not best.verdict.output else best.verdict.output)
+
+    def _write_tests(self, workspace: Workspace, task: Task, before: Verdict) -> Usage:
+        """Commit tests that fail now. Without any, the task goes ahead unproven."""
+        usage, note = Usage(), ""
+        start = workspace.head()
+
+        def may_write(rel: str) -> bool:
+            return self._policy.allows(Role.TESTER, rel)
+
+        for _ in range(TESTER_TRIES):
+            workspace.reset(start)
+            assignment = Assignment(Role.TESTER, task, self._check, before, may_write, note)
+            report = self._engine.work(assignment, workspace.path)
+            usage += report.usage
+            self._enforce(workspace, assignment)
             if not workspace.changed_files():
-                problem = "it added no test files."
-            elif self._judge(workspace) is None:
-                problem = "the new tests already pass, so they do not test the task."
+                note = report.problem or "It added no test files."
+            elif self._judge(workspace).passed:
+                note = "The new tests already pass, so they do not test the task."
             else:
                 workspace.commit(f"[{task.id}] Tests: {task.title}")
                 return usage
-        _log.warning("%s: no failing test, %s", task.id, problem)
-        workspace.reset(before)
+        _log.warning("%s: no failing test. %s", task.id, note)
+        workspace.reset(start)
         return usage
 
-    def _ask(self, role: str, prompt: str, workspace: Workspace) -> Usage:
-        model = self._team.get(role) or self._team["orchestrator"]
-        return self._agent.work(prompt, workspace.path, model, role,
-                                self._settings.timeout_minutes * 60).usage
+    def _enforce(self, workspace: Workspace, assignment: Assignment) -> list[str]:
+        """Undo what the role may not write, whichever way the engine wrote it."""
+        refused = [rel for rel in workspace.changed_files() if not assignment.may_write(rel)]
+        workspace.restore(refused)
+        self._audit.refuse(assignment.task.id, assignment.role, refused)
+        return refused
 
-    def _judge(self, workspace: Workspace) -> str | None:
-        """None when the check passes, otherwise what it printed."""
+    def _judge(self, workspace: Workspace) -> Verdict:
         try:
             self._runner.run("sh", "-c", self._check, cwd=workspace.path,
                              timeout=self._settings.timeout_minutes * 60)
         except MissingToolError:
             raise
         except ProcessError as exc:
-            return exc.output or str(exc)
-        return None
+            return read_failure(exc.output or str(exc))
+        return Verdict(passed=True)
+
+
+def _refusal(refused: list[str]) -> str:
+    return (f"Your changes to {', '.join(refused)} were undone because you may not write there."
+            if refused else "")
+
+
+def _undone(verdict: Verdict, best: Verdict) -> str:
+    text = (f"Your last change was undone: only {verdict.passing} tests passed with it, "
+            f"{best.passing} pass without it.")
+    if verdict.failures:
+        lines = [line for line in verdict.failures[0].text.splitlines() if line.startswith("E ")]
+        text += f" It broke `{verdict.failures[0].test}`" + (f": {lines[0][2:].strip()}" if lines
+                                                            else ".")
+    return text
+
+
+def _describe(verdict: Verdict) -> str:
+    if verdict.passed:
+        return "passed"
+    return f"failed, {verdict.passing} tests pass, {len(verdict.failures)} reported failures"

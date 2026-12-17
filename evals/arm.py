@@ -9,8 +9,9 @@ import sys
 import time
 from pathlib import Path
 
-from servan.agents import AgentError, Usage
-from servan.agents.opencode_agent import parse_events
+from servan.agents import AgentError
+from servan.agents.opencode_events import parse_events
+from servan.llm import Usage
 
 TASK, WORK, OUT = Path("/task"), Path("/work"), Path("/out")
 CONFIG = Path.home() / ".config/servan"
@@ -18,6 +19,9 @@ CONFIG = Path.home() / ".config/servan"
 
 # A model server on the host, for example llama.cpp: the same endpoint for every arm.
 BASE_URL, CTX = os.environ.get("MODEL_URL"), int(os.environ.get("MODEL_CTX") or 32768)
+# OpenCode and pi know these providers. servan calls them itself and needs the address.
+HOSTED = {"openrouter": ("https://openrouter.ai/api/v1", "OPENROUTER_API_KEY"),
+          "deepseek": ("https://api.deepseek.com/v1", "DEEPSEEK_API_KEY")}
 
 
 def sh(*argv: str, stdin: str = "", ok: bool = True) -> subprocess.CompletedProcess[str]:
@@ -99,9 +103,12 @@ def register_local_model(model: str) -> None:
 def servan(tasks: list[str], check: str, model: str) -> tuple[bool, Usage, str]:
     provider, _, name = model.partition("/")
     CONFIG.mkdir(parents=True, exist_ok=True)
-    kind = (f'kind = "openai-compatible"\nbase_url = "{BASE_URL}"\napi_key = "none"'
-            if BASE_URL else 'kind = "builtin"')
-    ctx = f", ctx = {CTX}" if BASE_URL else ""
+    direct = BASE_URL is not None or provider in HOSTED
+    url, key = HOSTED.get(provider, (BASE_URL, ""))
+    secret = f'api_key_env = "{key}"' if key else 'api_key = "none"'
+    kind = (f'kind = "openai-compatible"\nbase_url = "{url}"\n{secret}'
+            if direct else 'kind = "builtin"')
+    ctx = f", ctx = {CTX}" if direct else ""
     (CONFIG / "providers.toml").write_text(f"schema = 1\n[providers.{provider}]\n{kind}\n")
     (CONFIG / "models.toml").write_text(
         f'schema = 1\n[models]\n"m" = {{ provider = "{provider}", id = "{name}"{ctx} }}\n')
@@ -109,7 +116,8 @@ def servan(tasks: list[str], check: str, model: str) -> tuple[bool, Usage, str]:
         'schema = 1\n[profiles.eval]\norchestrator = "m"\nengineer = "m"\ntester = "m"\n')
     sh("servan", "init", "--no-bd")
     (WORK / ".servan.toml").write_text(
-        f'profile = "eval"\n[run]\ncheck = "{check}"\n{os.environ.get("SERVAN_RUN", "")}\n')
+        f'profile = "eval"\n[run]\ncheck = "{check}"\n'
+        f'engine = "{"direct" if direct else "opencode"}"\n{os.environ.get("SERVAN_RUN", "")}\n')
     sh("servan", "sync")
     sh("git", "add", "-A")
     sh("git", "commit", "--no-verify", "-m", "servan")
@@ -123,6 +131,9 @@ def servan(tasks: list[str], check: str, model: str) -> tuple[bool, Usage, str]:
     runs = ([json.loads(line) for line in history.read_text().splitlines()]
             if history.exists() else [])
     (OUT / "runs.json").write_text(json.dumps(runs, indent=1))
+    for folder in (WORK / ".servan/logs", Path.home() / ".local/state/servan"):
+        for log in folder.glob("*"):
+            shutil.copy(log, OUT / log.name)
     usage = sum((Usage(r["tokens_in"], r["tokens_out"], r["tokens_cached"], r["cost"])
                  for r in runs), Usage())
     error = "" if result.returncode in (0, 6) else result.stderr[-300:]

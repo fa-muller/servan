@@ -40,8 +40,21 @@ enabled = true
 [run]
 check = "uv run pytest -q"     # has to pass for a task to count as done
 setup = "npm ci"               # optional, once per worktree
-attempts = 3
-timeout_minutes = 20           # for one agent turn
+engine = "direct"              # or "opencode"
+attempts = 12                  # per task; by default 12 for direct, 3 for opencode
+timeout_minutes = 20           # for one attempt
+
+[entitlements.engineer]
+write = ["src/*", "tests/*"]   # `*` crosses folders
+deny = ["src/generated/*"]     # beats write
+```
+
+The direct engine needs an `openai-compatible` provider and a `ctx` for the engineer's and the
+tester's model. `options` in `models.toml` adds fields to each request, for example to switch off
+long reasoning:
+
+```toml
+"local/small" = { provider = "ollama", id = "qwen3.5:9b", ctx = 32768, options = { reasoning_effort = "none" } }
 ```
 
 Files that git ignores, such as `node_modules`, do not exist in the worktree `servan run` uses.

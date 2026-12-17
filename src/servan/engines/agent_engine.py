@@ -1,0 +1,68 @@
+"""The engine for capable models: a coding agent works with its own tools."""
+from __future__ import annotations
+
+from pathlib import Path
+from typing import ClassVar
+
+from ..agents import AgentError, CodingAgent
+from ..governance import Role
+from ..llm import Usage
+from ..team.resolved_model import ResolvedModel
+from .base import Assignment, Engine, EngineReport
+
+OUTPUT_LIMIT = 6_000
+
+
+class AgentEngine(Engine):
+    default_attempts: ClassVar[int] = 3
+
+    def __init__(self, agent: CodingAgent, models: dict[Role, ResolvedModel],
+                 timeout: float) -> None:
+        self._agent = agent
+        self._models = models
+        self._timeout = timeout
+
+    @property
+    def model_names(self) -> tuple[str, ...]:
+        return (self._models[Role.ENGINEER].qualified_id,)
+
+    def work(self, assignment: Assignment, root: Path) -> EngineReport:
+        prompt = _tester(assignment) if assignment.role is Role.TESTER else _engineer(assignment)
+        try:
+            reply = self._agent.work(prompt, root, self._models[assignment.role],
+                                     assignment.role, self._timeout)
+        except AgentError as exc:
+            return EngineReport(Usage(), str(exc))
+        return EngineReport(reply.usage)
+
+
+def _tester(assignment: Assignment) -> str:
+    text = ("Write the tests for this task before anybody implements it.\n\n"
+            f"{_task(assignment)}\n\nThe project is checked with `{assignment.check}`, and it "
+            "passes at the moment. Add tests that fail until the task is done and that follow "
+            "from the task's wording alone. Cover the edge cases it mentions. Test behaviour "
+            "through the interface the task names, not details it leaves open. Change test files "
+            "only and do not commit.")
+    return f"{text}\n\nYour last attempt: {assignment.note}" if assignment.note else text
+
+
+def _engineer(assignment: Assignment) -> str:
+    text = (f"Implement this task completely.\n\n{_task(assignment)}\n\n"
+            f"You are done when `{assignment.check}` passes. Run it yourself before you finish. "
+            "The tests may not cover everything the task asks for, so work from the task and "
+            "treat the tests as a minimum. Existing test files are restored before your work is "
+            "judged, so changing them has no effect. Do not commit.")
+    if not assignment.touched and not assignment.note:
+        return text
+    if assignment.note:
+        text += f"\n\nAbout the last attempt: {assignment.note}"
+    output = assignment.verdict.output
+    if len(output) > OUTPUT_LIMIT:
+        output = f"[...]\n{output[-OUTPUT_LIMIT:]}"
+    return (f"{text}\n\nAn earlier attempt is in the working tree and does not pass yet. Find the "
+            "cause before you change anything; start over if the approach is wrong.\n\n"
+            f"Output of `{assignment.check}`:\n```\n{output}\n```")
+
+
+def _task(assignment: Assignment) -> str:
+    return f"<task>\n{assignment.task.title}\n\n{assignment.task.body}\n</task>"

@@ -49,6 +49,10 @@ class TaskLedger(abc.ABC):
         """Mark a task as being worked on."""
 
     @abc.abstractmethod
+    def release(self, task_id: str) -> None:
+        """Give a claimed task back to the queue."""
+
+    @abc.abstractmethod
     def close(self, task_id: str, reason: str) -> None: ...
 
     @abc.abstractmethod

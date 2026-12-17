@@ -1,7 +1,7 @@
 """One entry of models.toml."""
 from __future__ import annotations
 
-from pydantic import BaseModel, ConfigDict, Field
+from pydantic import BaseModel, ConfigDict, Field, JsonValue
 
 
 class ModelSpec(BaseModel):
@@ -9,4 +9,5 @@ class ModelSpec(BaseModel):
 
     provider: str
     id: str
-    ctx: int | None = Field(default=None, ge=1024, description="context window; used by the warden")
+    ctx: int | None = Field(default=None, ge=1024, description="context window in tokens")
+    options: dict[str, JsonValue] = Field(default={}, description="extra fields of each request")

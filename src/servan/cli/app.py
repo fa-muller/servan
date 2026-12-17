@@ -14,10 +14,13 @@ from .. import __version__
 from ..agents import OpenCodeAgent
 from ..canary import AgentTrial, CanaryRunner
 from ..check import CheckService
+from ..config import GlobalConfig, ProjectConfig
 from ..config.council_settings import CouncilSettings
 from ..config.loader import ConfigLoader
+from ..config.project_config import EngineKind
 from ..config.provider import ProviderConfig, ProviderKind
 from ..config.standards_loader import StandardsLoader
+from ..context import ContextBuilder
 from ..council import (
     AgentVoterBackend,
     CouncilEngine,
@@ -27,11 +30,14 @@ from ..council import (
     OpenAICompatibleVoterBackend,
     VoterBackend,
 )
+from ..engines import AgentEngine, DirectEngine, Engine
 from ..errors import ConfigError, ServanError
+from ..governance import AuditLog, EntitlementPolicy, Role
 from ..infrastructure import SubprocessRunner, SystemClock
 from ..ledger import BeadsLedger
 from ..library import LibraryLoader, LibraryService
 from ..lint import LintEngine, Severity
+from ..llm import ChatModel, OpenAIChatModel
 from ..logging_setup import configure_logging, get_logger
 from ..observability import (
     ContextWarden,
@@ -45,10 +51,11 @@ from ..observability import (
 )
 from ..rendering import SyncService
 from ..rendering.standards_renderer import render_standards_md
-from ..run import RunHistory, RunService, Task, TaskLoop, find_task, ready_tasks
+from ..run import RunHistory, RunService, TaskLoop, WikiRecorder, find_task, ready_tasks
 from ..scaffold import InitService, PackagedTemplateSource, ScaffoldService
 from ..status import StatusService
 from ..survey import SurveyCollector
+from ..tasks import Task
 from ..team import Team, TeamResolver
 
 EXIT_FINDINGS = 3
@@ -261,8 +268,9 @@ def run(ctx: typer.Context,
     """Have the team work on a task until its check passes. Exits 6 if one is left undone."""
     runner = SubprocessRunner()
     project_config = ctx.obj.load_project(project)
-    team = TeamResolver(ctx.obj.load_global()).resolve(project_config)
-    loop = TaskLoop(OpenCodeAgent(runner), runner, team, project_config.run)
+    loop = TaskLoop(_engine(ctx.obj.load_global(), project_config), runner, project_config.run,
+                    EntitlementPolicy(project_config.entitlements),
+                    AuditLog(project, SystemClock()), WikiRecorder(SystemClock()))
     ledger = BeadsLedger(project, runner)
     tasks: Iterator[Task]
     if files:
@@ -282,6 +290,23 @@ def run(ctx: typer.Context,
         typer.echo("nothing is ready.")
     if not all(result.passed for result in results):
         raise typer.Exit(EXIT_UNFINISHED)
+
+
+def _engine(config: GlobalConfig, project: ProjectConfig) -> Engine:
+    team = TeamResolver(config).resolve(project)
+    models = {role: team.get(role) or team["orchestrator"] for role in Role}
+    timeout = project.run.timeout_minutes * 60
+    if project.run.engine is EngineKind.OPENCODE:
+        return AgentEngine(OpenCodeAgent(SubprocessRunner()), models, timeout)
+    chats: dict[Role, tuple[ChatModel, int]] = {}
+    for role, model in models.items():
+        if model.ctx is None:
+            raise ConfigError(f"model '{model.alias}' needs a `ctx` in models.toml: the direct "
+                              "engine fits every request into it")
+        chats[role] = (OpenAIChatModel(model.provider, model.model_id,
+                                       config.prices.get(model.alias), timeout,
+                                       model.options), model.ctx)
+    return DirectEngine(chats, ContextBuilder(SubprocessRunner()))
 
 
 def _existing(path: pathlib.Path) -> pathlib.Path:

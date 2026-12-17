@@ -18,3 +18,8 @@ dist/
 # Evals
 evals/.cache/
 evals/dist/
+
+# Secrets
+.env
+.env.*
+!.env.example

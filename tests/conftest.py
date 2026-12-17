@@ -3,6 +3,11 @@ import textwrap
 import pytest
 
 
+@pytest.fixture(autouse=True)
+def logs_in_tmp(tmp_path_factory, monkeypatch):
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path_factory.mktemp("state")))
+
+
 @pytest.fixture
 def cfg_dir(tmp_path, monkeypatch):
     """Minimal valid three-layer config; SERVAN_CONFIG_DIR points at it."""

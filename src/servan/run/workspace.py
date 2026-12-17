@@ -8,7 +8,7 @@ from types import TracebackType
 
 from ..abstractions import ProcessRunner
 from ..errors import ConfigError, ProcessError
-from ..files import is_test_path
+from ..files import is_test_path, read_source, write_text
 
 PROTECTED_BRANCHES = ("main", "master")
 
@@ -67,6 +67,27 @@ class Workspace:
         self.git("add", "-A")
         # The project's hooks expect the ledger, which a worktree does not have.
         self.git("commit", "--no-verify", "-m", message)
+
+    def amend_since(self, commit: str, message: str) -> None:
+        """Turn everything since `commit` into one commit."""
+        self.git("reset", "--soft", commit)
+        self.commit(message)
+
+    def changed_since(self, commit: str) -> list[str]:
+        self.git("add", "-A")
+        return _split(self.git("diff", "--cached", "--name-only", "--no-renames", "-z", commit))
+
+    def read(self, rel: str) -> str | None:
+        return read_source(self.path / rel)
+
+    def read_at(self, commit: str, rel: str) -> str | None:
+        try:
+            return self.git("show", f"{commit}:{rel}")
+        except ProcessError:
+            return None
+
+    def write(self, rel: str, text: str) -> None:
+        write_text(self.path / rel, text)
 
     def land(self) -> None:
         self._git_root("merge", "--ff-only", self.head())

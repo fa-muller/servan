@@ -1,7 +1,7 @@
 # Architecture
 
-servan prepares the ground for a team of coding agents and checks what they do. It calls models
-directly in one place only, the council. The agents run in
+servan prepares the ground for a team of coding agents and checks what they do. For
+small models it also does the agent's work and only asks for code. Interactive agents run in
 [OpenCode](https://opencode.ai), and their tasks live in
 [Beads](https://github.com/gastownhall/beads); servan drives both through their command line or
 HTTP interface.
@@ -47,8 +47,13 @@ flowchart LR
 | `lint` | Wiki and spec pages: one rule per file |
 | `check` | The machine-checkable part of the standards |
 | `council` | Votes on contested specs, one backend per API style |
+| `run` | The task loop: worktree, failing tests, attempts, commit, record |
+| `engines` | Who does the work of an attempt: a plain model or a coding agent |
+| `context` | Chooses and shortens files so that a request fits the model |
+| `governance` | Entitlements and the log of refused writes |
+| `llm` | Chat completions over HTTP |
 | `agents` | Runs a coding agent without its interface |
-| `run` | The task loop: worktree, failing tests, attempts, commit |
+| `tasks` | Tasks and test verdicts |
 | `canary` | Model comparison on golden beads |
 | `observability` | Sessions, context warden, metrics, cost |
 | `ledger` | What servan needs from a task ledger, implemented with `bd` |
@@ -68,7 +73,9 @@ To extend servan you add a class beside an existing one:
 |---|---|---|
 | a lint rule | `LintRule` | `lint/rules/__init__.py` |
 | another agent harness | `Renderer` | `rendering/sync_service.py` |
+| another way to work on a task | `Engine` | `cli/app.py` |
 | another coding agent | `CodingAgent` | `cli/app.py` |
+| the output of another test runner | `OutputParser` | `tasks/verdict.py` |
 | a model API for the council | `VoterBackend` | `cli/app.py` |
 | another task ledger | `TaskLedger` | `cli/app.py` |
 
@@ -99,11 +106,42 @@ flowchart TD
   tests that fail, and servan keeps only its changes to test files. If it cannot produce a
   failing test, the task goes ahead and the result says that no test failed before the work.
 - The engineer's edits to existing test files are undone before the check runs.
-- Each attempt is a new session with the task and the end of the last output. The files of the
-  previous attempt stay.
-- A crash or timeout of the agent does not decide anything. If its changes pass, the task is done.
+- An attempt after which fewer tests pass is undone. When several attempts bring no progress, the
+  files go back to their original state and the next attempt is asked for a different approach.
+- A crash or timeout of an agent does not decide anything. If its changes pass, the task is done.
+- A finished task adds a page to `wiki/tasks/` in the same commit: the request, the files and
+  public names that changed, the tests that failed before, and the writes servan refused. All of
+  it comes from what the loop has seen; no model writes the page.
 - Nothing is committed to `main` or `master`, and your uncommitted changes are left alone. The
   agent does not see them either.
+
+### Engines
+
+The engine does the work of one attempt. `[run] engine` selects it.
+
+**`direct`**, the default, is made for small models. Every attempt is a single request without
+tools and without history. servan picks the files, the model answers with files, and servan checks
+and writes them.
+
+- The request is built from the repository each time, within the `ctx` of the model: the task, the
+  relevant files in full, others reduced to their signatures, and the first failing test. Files
+  are ranked by whether the task or the failure names them and by who imports whom.
+- Since there is no conversation, there is nothing to compact and nothing to forget.
+- servan refuses an answer that does not parse, that writes where the role may not, or that drops
+  a name other files use. The reason goes into the next attempt.
+
+**`opencode`** gives each attempt to OpenCode with its own tools, for models that handle them well.
+
+### Entitlements
+
+`[entitlements.<role>]` in `.servan.toml` lists what a role may write. servan compares every change
+with it after each attempt, whichever engine made it, and undoes the rest. Some rules always
+hold: the tester writes test files only, the engineer cannot change existing tests, and no agent
+changes servan's configuration, the git hooks, CI, the standards or the wiki. Refused writes are
+logged in `.servan/logs/refused.jsonl`.
+
+With the direct engine the model cannot run commands or read files at all. With OpenCode it can,
+within the permissions of its role file, and only its changes to files are checked.
 
 Every finished task adds a line with its attempts, tokens and cost to `.servan/logs/runs.jsonl`.
 
@@ -181,6 +219,10 @@ The logfile is `.servan/logs/servan.log` in projects that have a `.servan/` fold
 
 - `run` works on one task at a time. Independent tasks could run in parallel worktrees, but
   landing them would need merge handling.
+- Progress between attempts is measured for pytest, jest, vitest and cargo. With other runners the
+  loop only knows passed or failed.
+- The direct engine understands imports in Python, JavaScript and TypeScript. Elsewhere it ranks
+  files by name.
 - The worktree separates files, not privileges. An agent can run any command its role allows, so
   use a container for models or repositories you do not trust. The evals do.
 - Tests written by the tester can misread the task, and the engineer cannot change them. Such a
