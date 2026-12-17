@@ -92,9 +92,13 @@ def main() -> None:
             run = json.loads(line)
             suites[run["suite"], run["model"]].append(run)
     for (suite, model), runs in sorted(suites.items()):
-        tasks = len({r["task"] for r in runs})
+        graded = [r for r in runs if r["tests"]]
+        tasks = len({r["task"] for r in graded})
         typer.echo(f"### {suite}, {model}\n\n{tasks} task(s), medians for tokens.\n")
-        typer.echo("\n".join(table(runs)) + "\n")
+        if graded:
+            typer.echo("\n".join(table(graded)) + "\n")
+        if len(graded) < len(runs):
+            typer.echo(f"{len(runs) - len(graded)} run(s) left out, no test count recorded.\n")
 
 
 if __name__ == "__main__":

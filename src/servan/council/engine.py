@@ -5,6 +5,7 @@ import hashlib
 from concurrent.futures import ThreadPoolExecutor
 
 from ..config.council_settings import CouncilSettings
+from ..config.provider import Zone
 from ..errors import ConfigError
 from ..logging_setup import get_logger
 from ..team.resolver import Team
@@ -54,18 +55,20 @@ class CouncilEngine:
             proposal = self._backend.revise(self._team[EDITOR], proposal, digest)
 
     def _collect_votes(self, proposal: str, digest: str | None) -> tuple[Vote, ...]:
-        """Ask providers in parallel but each one serially: a local server holds few models."""
-        by_provider: dict[str, list[str]] = {}
+        """Everybody at once, except at a local server, which can hold few models in memory."""
+        queues: dict[str, list[str]] = {}
         for name in self._settings.voters:
-            by_provider.setdefault(self._team[name].provider_name, []).append(name)
+            model = self._team[name]
+            local = model.provider.zone is Zone.LOCAL
+            queues.setdefault(model.provider_name if local else f"voter {name}", []).append(name)
 
         def ask(names: list[str]) -> dict[str, Vote]:
             return {name: self._backend.vote(self._team[name], name, _lane(name),
                                              proposal, digest) for name in names}
 
         votes: dict[str, Vote] = {}
-        with ThreadPoolExecutor(max_workers=len(by_provider)) as pool:
-            for answered in pool.map(ask, by_provider.values()):
+        with ThreadPoolExecutor(max_workers=len(queues)) as pool:
+            for answered in pool.map(ask, queues.values()):
                 votes |= answered
         return tuple(votes[name] for name in self._settings.voters)
 

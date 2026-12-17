@@ -45,7 +45,7 @@ them:
 uv run python evals/check_keys.py
 uv run python evals/run.py exercises --model alibaba/qwen3.8-flash --trials 2
 uv run python evals/run.py backlog --model alibaba/qwen3.8-flash --trials 3
-uv run python evals/report.py evals/results/raw/*.jsonl
+uv run python evals/report.py evals/results/raw/exercises-alibaba_qwen3.8-flash.jsonl
 ```
 
 The providers are `alibaba`, `deepseek`, `mistral` and `tinker`. Interrupted runs continue where they
@@ -56,7 +56,8 @@ stopped. The containers receive the key, so use one with a spending limit.
 December 2026, OpenCode 1.19.6, `qwen3.8-flash` with its default reasoning. The 12 exercises were
 drawn at random (seed 0) from the 29 that had not been used to develop servan. Two things changed
 after watching the first few of these runs, and servan's runs were then repeated: its own project
-files no longer go into requests, and the final review became optional.
+files no longer go into requests, and the final review became optional. The same 12 exercises had
+been run once before with another model, see "An earlier run" below.
 
 ### exercises, alibaba/qwen3.8-flash
 
@@ -79,6 +80,11 @@ than about the tools.
 one with DeepSeek V4.1 Flash. There is no result for servan yet: it writes tests for each of the eight
 tasks first, which takes this model several minutes per task, and no run had finished when this was
 written.
+
+**An earlier run.** `results/raw` also has 48 runs with `qwen3.7-flash` without reasoning. They went
+through a metering proxy that slowed OpenCode down, so their times mean nothing, and a bug in the
+grader, fixed since, lost the test count of the four `paasio` runs. Servan's loop changed
+afterwards. The file is there for completeness; no claim rests on it.
 
 **Small models.** In single trials with Gemma 4 E4B (4B parameters, 6 GB graphics card) on one
 exercise, OpenCode and pi reported success and passed no hidden test, while servan passed 27 of 31.

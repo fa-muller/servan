@@ -48,7 +48,8 @@
 - `status` takes two `bd` calls instead of six: 2.3 s instead of 7.2 s on the machine used for
   testing.
 - `watch` reads the messages of busy sessions only and tolerates two failed polls in a row.
-- Council voters on different providers answer in parallel.
+- Council voters answer in parallel, except at a local server.
+- The council waits ten minutes for an answer, since reasoning models need more than two.
 - The `[warden].recycle_beads` setting is gone. It never had an effect.
 - Example config: current Claude models and prices, `product` and `surveyor` in both profiles,
   context sizes for the warden.
