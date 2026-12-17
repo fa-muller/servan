@@ -5,16 +5,17 @@ import sys
 import pytest
 from fakes import FakeLedger, FixedClock
 
-from servan.config import ConfigError, Entitlement
+from servan.config import ConfigError, Entitlement, ModelSpec, ProjectConfig, ProviderConfig
 from servan.config.project_config import RunConfig
 from servan.engines import Engine, EngineReport
-from servan.governance import AuditLog, EntitlementPolicy, Role
+from servan.governance import AccessPolicy, AuditLog, Role
 from servan.infrastructure import SubprocessRunner
 from servan.ledger import TaskRecord
 from servan.lint import LintEngine
 from servan.llm import LlmError, Usage
-from servan.run import RunHistory, RunService, TaskLoop, WikiRecorder, ready_tasks
+from servan.run import ConfidentialData, RunHistory, RunService, TaskLoop, WikiRecorder, ready_tasks
 from servan.tasks import Task
+from servan.team import ResolvedModel
 
 CHECK = f'"{sys.executable.replace(chr(92), "/")}" check.py'
 CHECK_PY = """\
@@ -29,7 +30,9 @@ TASK = Task("t-1", "Write 1 to answer.txt", "The file answer.txt contains 1.")
 class ScriptedEngine(Engine):
     """Each turn is a function that changes the worktree and may name a problem."""
     default_attempts = 3
-    model_names = ("tiny-model",)
+
+    def model_name(self, role):
+        return "tiny-model"
 
     def __init__(self, *turns):
         self._turns = list(turns)
@@ -98,13 +101,22 @@ def given_failing_test(git):
     git("commit", "-m", "failing test")
 
 
-def run(git, engine, attempts=None, tasks=(TASK,), ledger=None, check=CHECK, entitlements=None):
-    runner = SubprocessRunner()
-    loop = TaskLoop(engine, runner, RunConfig(check=check, attempts=attempts),
-                    EntitlementPolicy(entitlements or {}), AuditLog(git.root, FixedClock()),
+def policy_for(entitlements=None, roles=("engineer", "tester")):
+    provider = ProviderConfig(kind="openai-compatible", base_url="http://localhost:1/v1")
+    team = {role: ResolvedModel.from_spec("m", ModelSpec(provider="p", id="m"), provider)
+            for role in roles}
+    return AccessPolicy(ProjectConfig(entitlements=entitlements or {}), team)
+
+
+def run(git, engine, attempts=None, tasks=(TASK,), ledger=None, check=CHECK, entitlements=None,
+        review=False):
+    runner, policy = SubprocessRunner(), policy_for(entitlements)
+    settings = RunConfig(check=check, attempts=attempts, review=review)
+    loop = TaskLoop(engine, runner, settings, policy,
+                    ConfidentialData(git.root, policy, runner), AuditLog(git.root, FixedClock()),
                     WikiRecorder(FixedClock()))
     history = RunHistory(git.root, FixedClock())
-    return list(RunService(loop, runner, history).run(git.root, tasks, ledger))
+    return list(RunService(loop, history).run(git.root, tasks, ledger))
 
 
 def test_existing_failing_test_goes_straight_to_the_engineer(git):
@@ -208,14 +220,14 @@ def test_main_is_protected(git):
 
 def test_check_command_is_required():
     with pytest.raises(ConfigError, match=r"\[run\] check"):
-        TaskLoop(ScriptedEngine(), SubprocessRunner(), RunConfig(), EntitlementPolicy({}), None,
-                 None)
+        TaskLoop(ScriptedEngine(), SubprocessRunner(), RunConfig(), policy_for(), None, None, None)
 
 
 def test_a_missing_model_ends_the_run_and_frees_the_task(git):
     class Offline(Engine):
         default_attempts = 3
-        model_names = ()
+
+        def model_name(self, role): ...
 
         def review(self, assignment, root): ...
 
@@ -304,7 +316,7 @@ def test_unchanged_files_count_as_being_stuck(calc):
 def test_review_may_improve_but_not_break(calc, content, kept):
     engine = ScriptedEngine(write("calc.py", BOTH))
     engine.on_review = write("calc.py", content)
-    (result,) = run(calc, engine, check=PYTEST)
+    (result,) = run(calc, engine, check=PYTEST, review=True)
     assert result.passed
     assert (calc.root / "calc.py").read_text() == (content if kept else BOTH)
     assert calc("log", "-1", "--format=%s").startswith("[t-1]")
@@ -347,11 +359,11 @@ def test_finished_task_is_documented_in_the_same_commit(calc):
     run(calc, ScriptedEngine(solve), check=PYTEST,
         entitlements={"engineer": Entitlement(deny=("setup.py",))})
     page = (calc.root / "wiki/tasks/t-1.md").read_text()
-    assert "with tiny-model in 1 attempt(s)" in page
+    assert "by `engineer` with tiny-model in 1 attempt(s)" in page
     assert "> The file answer.txt contains 1." in page
     assert "- `calc.py` (changed): adds `triple`" in page
     assert "- `test_double`\n- `test_half`" in page
-    assert "## Refused" in page and "- `setup.py`" in page
+    assert "## Refused" in page and "- `setup.py`: the role may not write there" in page
     assert "t-1.md" in (calc.root / "wiki/tasks/index.md").read_text()
     assert "wiki/tasks/t-1.md" in calc("show", "--name-only", "--format=")
     assert LintEngine().run(calc.root) == []
@@ -400,4 +412,25 @@ def test_given_tests_are_never_up_for_debate(calc):
     calc("commit", "-am", "the user's test")
     engine = ScriptedEngine(*[write("calc.py", BOTH)] * 4)
     (result,) = run(calc, engine, attempts=4, check=PYTEST)
-    assert not result.passed and all(a.role is Role.ENGINEER for a in engine.seen)
+    assert not result.passed and all(a.role == "engineer" for a in engine.seen)
+
+
+def test_own_check_of_a_task_is_enough_while_others_are_open(calc):
+    task = Task("t-1", "Double", "double(x)", check=f"{PYTEST} -k double")
+    (result,) = run(calc, ScriptedEngine(write("calc.py", ONLY_DOUBLE)), check=PYTEST,
+                    tasks=[task])
+    assert result.passed and result.proof == ("test_double",)
+
+
+def test_own_check_does_not_excuse_breaking_what_worked(calc):
+    (calc.root / "calc.py").write_text(BOTH)
+    calc("commit", "-am", "all green")
+    (calc.root / "tests/test_triple.py").write_text(
+        "def test_triple():\n    from calc import triple\n    assert triple(1) == 3\n")
+    calc("add", "-A")
+    calc("commit", "-m", "open task")
+    task = Task("t-1", "Triple", "triple(x)", check=f"{PYTEST} tests/test_triple.py")
+    project_check = f"{PYTEST} tests/test_calc.py"
+    broken = write("calc.py", "def triple(x): return x * 3\n")
+    (result,) = run(calc, ScriptedEngine(broken), attempts=1, check=project_check, tasks=[task])
+    assert not result.passed

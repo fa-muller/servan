@@ -11,7 +11,8 @@ from typing import ClassVar
 from ..context import ContextBuilder, ContextPack, estimate_tokens
 from ..errors import ConfigError
 from ..files import read_source, write_text
-from ..governance import Role
+from ..governance import AuditLog
+from ..governance.redactor import MASK
 from ..llm import ChatModel, Completion, LlmError, Message, Usage
 from ..logging_setup import get_logger
 from .base import Assignment, Engine, EngineReport
@@ -25,11 +26,18 @@ from .direct_prompts import (
     system_text,
     task_text,
 )
-from .edits import Edit, EditError, check_content, check_interface, parse_reply
+from .edits import (
+    Edit,
+    EditError,
+    ForbiddenPathError,
+    check_content,
+    check_interface,
+    parse_reply,
+)
+from .role_models import RoleModels
 
 _log = get_logger("engines.direct")
 
-MIN_CONTEXT = 4_096
 MAX_ANSWER = 16_384
 SAFETY = 256
 MIN_FILES = 500
@@ -39,17 +47,13 @@ STUCK_TEMPERATURE = 1.0
 class DirectEngine(Engine):
     default_attempts: ClassVar[int] = 12
 
-    def __init__(self, models: dict[Role, tuple[ChatModel, int]], context: ContextBuilder) -> None:
-        for role, (_, window) in models.items():
-            if window < MIN_CONTEXT:
-                raise ConfigError(f"the {role} model has a context of {window} tokens; the direct "
-                                  f"engine needs at least {MIN_CONTEXT}")
+    def __init__(self, models: RoleModels, context: ContextBuilder, audit: AuditLog) -> None:
         self._models = models
         self._context = context
+        self._audit = audit
 
-    @property
-    def model_names(self) -> tuple[str, ...]:
-        return (self._models[Role.ENGINEER][0].name,)
+    def model_name(self, role: str) -> str:
+        return self._models.for_role(role).chat.name
 
     def work(self, assignment: Assignment, root: Path) -> EngineReport:
         usage, diagnosis = Usage(), ""
@@ -80,14 +84,15 @@ class DirectEngine(Engine):
         try:
             _apply(parse_reply(completion.text, pack.files), root, pack, assignment)
         except EditError as exc:
-            return EngineReport(usage, str(exc))
+            refused = (exc.path,) if isinstance(exc, ForbiddenPathError) else ()
+            return EngineReport(usage, str(exc), refused)
         return EngineReport(usage)
 
     def _ask(self, assignment: Assignment, root: Path, request: str,
              diagnosis: str = "") -> tuple[Completion, ContextPack]:
-        model, window = self._models[assignment.role]
-        answer = min(window // 3, MAX_ANSWER)
-        budget = window - answer - SAFETY
+        model = self._models.for_role(assignment.role)
+        answer = min(model.window // 3, MAX_ANSWER)
+        budget = model.window - answer - SAFETY
         system = system_text(assignment.role)
         task = task_text(assignment)
         failure = failure_text(assignment, budget // 4)
@@ -97,13 +102,17 @@ class DirectEngine(Engine):
                               f"{assignment.role} model; split it or use a larger model")
         pack = self._context.build(root, f"{assignment.task.title}\n{assignment.task.body}",
                                    failure, assignment.touched, assignment.may_write,
-                                   budget - used)
+                                   assignment.access, budget - used)
         # Stable parts first: model servers reuse the prefix they have already read.
         parts = (task, files_text(pack), failure, diagnosis, request)
-        messages = [Message(role="system", content=system),
-                    Message(role="user", content="\n\n".join(part for part in parts if part))]
+        content = "\n\n".join(part for part in parts if part)
+        clean = assignment.access.outgoing(content)
+        self._audit.sent(assignment.task.id, assignment.role, model.chat.name, model.provider,
+                         model.zone, tuple(file.path for file in pack.files),
+                         clean.count(MASK) - content.count(MASK))
+        messages = [Message(role="system", content=system), Message(role="user", content=clean)]
         temperature = STUCK_TEMPERATURE if assignment.stuck else None
-        return _complete(model, messages, answer, temperature), pack
+        return _complete(model.chat, messages, answer, temperature), pack
 
 
 def _complete(model: ChatModel, messages: list[Message], max_tokens: int,
@@ -122,7 +131,7 @@ def _apply(edits: list[Edit], root: Path, pack: ContextPack, assignment: Assignm
     results: dict[str, str] = {}
     for edit in edits:
         if not _inside(root, edit.path) or not assignment.may_write(edit.path):
-            raise EditError(f"You may not change {edit.path}. Solve the task in other files.")
+            raise ForbiddenPathError(edit.path)
         current = results.get(edit.path, read_source(root / edit.path))
         content = edit.apply(current)
         check_content(edit.path, content)

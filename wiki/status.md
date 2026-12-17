@@ -7,7 +7,7 @@ status: current
 
 # Status
 
-_generated 2026-12-17 12:31 UTC from `bd`, do not edit_
+_generated 2026-12-17 15:21 UTC from `bd`, do not edit_
 
 ## Backlog (p4)
 
@@ -29,6 +29,7 @@ servan-1ak  p1  open  Evals: servan against plain OpenCode and pi
 ## Recently closed
 
 ```
+servan-wbs  p0  closed  Confidential data stays with cleared local roles
 servan-a0y  p1  closed  Keep the best state between attempts
 servan-v46  p1  closed  A record for every finished task
 servan-gzs  p0  closed  Entitlements enforced by code
@@ -48,5 +49,4 @@ servan-rbd  p2  closed  Generated files depend on the platform encoding
 servan-6gz  p2  closed  status is slow and lists the wrong closed tasks
 servan-06l  p2  closed  survey crashes on deleted files and broken manifests
 servan-2dy  p1  closed  servan new leaves the status hook disabled
-servan-bjm  p1  closed  council reports consensus with zero voters
 ```

@@ -1,10 +1,6 @@
-"""Compares servan with plain coding agents on the same model.
+"""Compares servan with plain OpenCode on the same model.
 
-    uv run python evals/run.py exercises --model alibaba/qwen4-35b-a3b --trials 2
-
-For a model on this machine, start its server and pass the address:
-
-    uv run python evals/run.py exercises --model local/gemma --url http://127.0.0.1:8080/v1
+    uv run python evals/run.py exercises --model alibaba/qwen3.8-flash --trials 2
 """
 from __future__ import annotations
 
@@ -17,12 +13,10 @@ import shutil
 import subprocess
 import time
 from concurrent.futures import ThreadPoolExecutor, as_completed
-from contextlib import nullcontext
 from pathlib import Path
 
 import typer
 from providers import HOSTED, load_keys
-from proxy import Proxy, Upstream
 
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".cache"
@@ -30,7 +24,6 @@ RAW = ROOT / "results" / "raw"
 IMAGE = "servan-evals"
 EXERCISES = "https://github.com/Aider-AI/polyglot-benchmark"
 EXERCISES_COMMIT = "7e0611e77b54e2dea774cdc0aa00cf9f7ed6144f"
-ARMS = ("opencode", "opencode-split", "servan", "pi")
 MINUTES = {"backlog": 90, "exercises": 25}
 INFRA_RETRIES = 2
 BACKLOG_TESTS = 93
@@ -119,25 +112,24 @@ def docker(*args: str, minutes: float, name: str) -> bool:
     return True
 
 
-def trial(suite: str, name: str, task: Path, arm: str, model: str, number: int,
-          proxy: Proxy | None) -> dict:
+def trial(suite: str, name: str, task: Path, arm: str, model: str, number: int) -> dict:
     record = {"suite": suite, "task": name, "arm": arm, "model": model, "trial": number}
     for retry in range(INFRA_RETRIES + 1):
         out = CACHE / "runs" / suite / model.replace("/", "_") / arm / f"{name}-{number}"
         shutil.rmtree(out, ignore_errors=True)
         out.mkdir(parents=True)
         container = f"servan-eval-{suite}-{arm}-{name}-{number}"
-        access = (["-e", f"MODEL_URL=http://host.docker.internal:{proxy.port}/{container}/v1"]
-                  if proxy else [])
+        hosted = HOSTED.get(model.partition("/")[0])
+        access = (["-e", hosted.key, "-e", f"MODEL_URL={hosted.base_url}",
+                   "-e", f"MODEL_KEY={hosted.key}"] if hosted else [])
         finished = docker(*access, "-e", "SERVAN_RUN", "-e", "SERVAN_CONTEXT",
                           "-v", f"{task / 'seen'}:/task:ro",
                           "-v", f"{out}:/out", "-v", f"{ROOT / 'arm.py'}:/arm.py:ro",
                           IMAGE, "python", "/arm.py", arm, model,
                           minutes=MINUTES[suite], name=container)
-        used = proxy.take(container).model_dump() if proxy else {}
         if not finished or not (out / "arm.json").exists():
-            return record | used | {"outcome": "timeout", "solved": False, "passed": 0, "tests": 1}
-        record |= json.loads((out / "arm.json").read_text()) | used
+            return record | {"outcome": "timeout", "solved": False, "passed": 0, "tests": 1}
+        record |= json.loads((out / "arm.json").read_text())
         if not record["error"]:
             break
         typer.echo(f"{container}: provider error, {record['error'][:150]}")
@@ -163,27 +155,14 @@ def main() -> None:
     parser.add_argument("--trials", type=int, default=1)
     parser.add_argument("--tasks", help="comma separated; by default all of the suite")
     parser.add_argument("--jobs", type=int, default=2)
-    parser.add_argument("--url", help="OpenAI-compatible server instead of a known provider")
-    parser.add_argument("--no-thinking", action="store_true", help="switch off reasoning")
     parser.add_argument("--label", default="", help="separate file for an experiment")
     parser.add_argument("--no-build", action="store_true")
     args = parser.parse_args()
     load_keys()
     arms = args.arms.split(",")
-    if "pi" in arms and args.model.startswith("opencode/") and args.model.endswith("-free"):
-        parser.error("OpenCode offers its free models to OpenCode only; pi needs a provider key")
     hosted = HOSTED.get(args.model.partition("/")[0])
     if hosted and not os.environ.get(hosted.key):
         parser.error(f"{hosted.key} is not set; fill it in .env")
-    if args.no_thinking and not (hosted and hosted.no_thinking):
-        parser.error("switching off thinking is only known for alibaba and deepseek")
-    upstream = None
-    if hosted:
-        upstream = Upstream(base_url=hosted.base_url, key=os.environ[hosted.key],
-                            options=hosted.no_thinking if args.no_thinking else {})
-    elif args.url:
-        upstream = Upstream(base_url=args.url)
-    model = f"{args.model}{' without thinking' if args.no_thinking else ''}"
     if not args.no_build:
         build_image()
     tasks = prepare(args.suite)
@@ -191,19 +170,18 @@ def main() -> None:
         tasks = {name: tasks[name] for name in args.tasks.split(",")}
     RAW.mkdir(parents=True, exist_ok=True)
     label = f"-{args.label}" if args.label else ""
-    path = RAW / f"{args.suite}-{re.sub(r'[/ ]', '_', model)}{label}.jsonl"
+    path = RAW / f"{args.suite}-{args.model.replace('/', '_')}{label}.jsonl"
     done = ({(r["task"], r["arm"], r["trial"]) for r in map(json.loads, path.open())}
             if path.exists() else set())
     # Interleave the arms, so that a slow hour at the provider hits all of them.
     plan = [(name, arm, number) for number in range(1, args.trials + 1) for name in tasks
             for arm in arms if (name, arm, number) not in done]
     typer.echo(f"{len(plan)} runs to do, {len(done)} already in {path.name}")
-    proxy = Proxy(upstream) if upstream else None
-    with proxy or nullcontext(), ThreadPoolExecutor(args.jobs) as pool:
-        futures = [pool.submit(trial, args.suite, name, tasks[name], arm, args.model, number, proxy)
+    with ThreadPoolExecutor(args.jobs) as pool:
+        futures = [pool.submit(trial, args.suite, name, tasks[name], arm, args.model, number)
                    for name, arm, number in plan]
         for future in as_completed(futures):
-            record = future.result() | {"model": model}
+            record = future.result()
             if record["outcome"] == "infrastructure":
                 typer.echo(f"dropped {record['task']} {record['arm']}: {record['error'][:200]}")
                 continue

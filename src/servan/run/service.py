@@ -4,29 +4,26 @@ from __future__ import annotations
 from collections.abc import Iterable, Iterator
 from pathlib import Path
 
-from ..abstractions import ProcessRunner
 from ..errors import ConfigError, ServanError
 from ..ledger.base import TaskLedger, TaskRecord
 from ..tasks import Task
 from .history import RunHistory
 from .loop import TaskLoop
 from .result import TaskResult
-from .workspace import Workspace
 
 BACKLOG_PRIORITY = 4
 NOTE_LIMIT = 4_000
 
 
 class RunService:
-    def __init__(self, loop: TaskLoop, runner: ProcessRunner, history: RunHistory) -> None:
+    def __init__(self, loop: TaskLoop, history: RunHistory) -> None:
         self._loop = loop
-        self._runner = runner
         self._history = history
 
     def run(self, root: Path, tasks: Iterable[Task],
             ledger: TaskLedger | None = None) -> Iterator[TaskResult]:
         """Yield each result as soon as its commits are on the user's branch."""
-        with Workspace(root, self._runner) as workspace:
+        with self._loop.open(root) as workspace:
             self._loop.prepare(workspace)
             for task in tasks:
                 if ledger:

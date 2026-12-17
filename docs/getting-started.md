@@ -2,9 +2,10 @@
 
 ## Install
 
-You need [git](https://git-scm.com), [uv](https://docs.astral.sh/uv/),
-[OpenCode](https://opencode.ai) and [Beads](https://github.com/gastownhall/beads/releases)
-(`bd`). [Ollama](https://ollama.com) is only needed for local models.
+You need [git](https://git-scm.com), [uv](https://docs.astral.sh/uv/) and a model: an API key, or a
+server with an OpenAI-compatible API such as vLLM, llama.cpp or [Ollama](https://ollama.com).
+[Beads](https://github.com/gastownhall/beads/releases) (`bd`) keeps a task list, and
+[OpenCode](https://opencode.ai) runs the interactive roles. `servan run --file` works without both.
 
 ```bash
 git clone https://github.com/fablukm/servan.git
@@ -35,6 +36,32 @@ the example `models.toml` assumes this value.
 
 `online-mixed` uses hosted models. Export the keys named in `providers.toml` and set
 `profile = "online-mixed"` in the project's `.servan.toml`.
+
+## Give it a first task
+
+In any git repository with tests, on a branch other than `main`:
+
+```toml
+# .servan.toml
+profile = "online-mixed"
+
+[roles]
+engineer = "api/deepseek"
+tester = "api/deepseek"
+
+[run]
+check = "uv run pytest -q"
+```
+
+```bash
+echo "# Add a --version option that prints the version from pyproject.toml" > task.md
+servan run --file task.md
+```
+
+servan writes a failing test, lets the model work until it passes, and commits both. Your checkout
+is only touched at the end, by a fast-forward. Who may see what is the topic of
+[configuration](configuration.md#a-project), and
+[examples/customer-data](../examples/customer-data/README.md) shows it at work.
 
 ## Start a new project
 

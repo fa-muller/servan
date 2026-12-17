@@ -1,8 +1,8 @@
 schema = 1
 currency = "USD"
 
-# Per million tokens, by alias from models.toml. Anthropic prices as of November 2026, the others
-# as of August 2026. Check them against the provider before you rely on the totals.
+# Per million tokens, by alias from models.toml. Anthropic, DeepSeek and Qwen prices as of
+# December 2026, the others as of August 2026. Check them against the provider before you rely on the totals.
 
 [prices."api/opus"]
 input_per_m  = 4.00
@@ -28,8 +28,13 @@ output_per_m = 4.00
 cached_per_m = 0.19
 
 [prices."api/deepseek"]
-input_per_m  = 0.435
-output_per_m = 0.87
+input_per_m  = 0.15          # off-peak; twice as much at peak hours
+output_per_m = 0.60
+cached_per_m = 0.003
+
+[prices."api/qwen"]
+input_per_m  = 0.15
+output_per_m = 0.47
 
 # Give a local model the price of a hosted one to see what running it yourself saves.
 [prices."local/coder"]

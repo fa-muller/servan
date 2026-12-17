@@ -16,7 +16,7 @@ INDEX = "wiki/tasks/index.md"
 class TaskRecorder(abc.ABC):
     @abc.abstractmethod
     def record(self, workspace: Workspace, task: Task, since: str, proof: tuple[str, ...],
-               attempts: int, models: tuple[str, ...], refused: tuple[str, ...],
+               attempts: int, model: str, refused: tuple[str, ...],
                revised: tuple[str, ...]) -> None:
         """Add documentation to the worktree. It is committed together with the change."""
 
@@ -28,7 +28,7 @@ class WikiRecorder(TaskRecorder):
         self._clock = clock
 
     def record(self, workspace: Workspace, task: Task, since: str, proof: tuple[str, ...],
-               attempts: int, models: tuple[str, ...], refused: tuple[str, ...],
+               attempts: int, model: str, refused: tuple[str, ...],
                revised: tuple[str, ...]) -> None:
         if not (workspace.path / "wiki").is_dir():
             return
@@ -37,7 +37,7 @@ class WikiRecorder(TaskRecorder):
                    for line in _changes(workspace, rel, since)]
         lines = ["---", "type: task-record", f"title: {json.dumps(task.title, ensure_ascii=False)}",
                  f"timestamp: {date}", "status: current", "---", "", f"# {task.title}", "",
-                 f"Task `{task.id}`, finished on {date} by servan with {', '.join(models)} in "
+                 f"Task `{task.id}`, finished on {date} by `{task.role}` with {model} in "
                  f"{attempts} attempt(s).", "", "## Request", "", *_quoted(task.body), "",
                  "## Changes", "", *changes, "", "## Proof", ""]
         lines += (["These failed before the work and pass now:", "",
@@ -48,8 +48,8 @@ class WikiRecorder(TaskRecorder):
                       "corrected or dropped them after several failed attempts. Look at them "
                       "first:", "", *(f"- `{test}`" for test in revised)]
         if refused:
-            lines += ["", "## Refused", "", "servan undid writes to files the role may not change:",
-                      "", *(f"- `{rel}`" for rel in refused)]
+            lines += ["", "## Refused", "", "servan undid these writes:", "",
+                      *(f"- {entry}" for entry in refused)]
         name = re.sub(r"[^\w.-]+", "-", task.id)
         workspace.write(f"wiki/tasks/{name}.md", "\n".join(lines) + "\n")
         self._list(workspace, name, task.title, date)

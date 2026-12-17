@@ -48,6 +48,11 @@ def project_files(root: Path, runner: ProcessRunner) -> list[str]:
     return sorted({rel for rel in listing.split("\0") if rel and (root / rel).is_file()})
 
 
+def all_files(root: Path) -> list[str]:
+    """Like `project_files`, but with the files git ignores."""
+    return sorted(_walk(root))
+
+
 def _walk(root: Path) -> list[str]:
     found: list[str] = []
     for folder, dirs, names in os.walk(root):

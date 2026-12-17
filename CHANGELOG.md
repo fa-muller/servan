@@ -4,19 +4,19 @@
 
 ### Added
 
-- `servan run` works on tasks until the project's check passes: scratch worktree, failing tests
-  first, protected tests, retries with the real output, commit and ledger update at the end.
-- The direct engine, made for small models: one request per attempt without tools or history, always
-  within the model's context size.
-- Entitlements per role, enforced on every change, with a log of refused writes.
-- Attempts that make more tests fail are undone.
+- `servan run` works on tasks until their check passes: scratch worktree, failing tests first,
+  protected tests, retries with the real output, commit and ledger update at the end.
+- Confidential files: providers have a zone, roles need clearance and a local model. Everybody else
+  works without the files, with masked values. All requests and refusals are logged.
+- Entitlements: what each role may read and write, enforced on every request and change.
+- `servan access` shows which role may see and write what.
+- The direct engine: one request per attempt without tools or history, always within the model's
+  context size. Attempts that break more tests are undone.
+- Tasks can name a role and a check of their own.
 - `wiki/tasks/` gets a page for every finished task, written from evidence.
-- `options` in `models.toml` for extra request fields.
-- `evals/` compares servan with plain OpenCode and pi on the same model.
+- `evals/` compares servan with plain OpenCode on the same model.
 - The council can ask providers that only OpenCode can reach, such as Anthropic.
-- `init --no-bd`.
-
-Every command was checked against live versions of OpenCode (1.18.15) and Beads (1.3.4).
+- `options` in `models.toml` for extra request fields, `init --no-bd`.
 
 ### Fixed
 

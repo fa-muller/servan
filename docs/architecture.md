@@ -1,36 +1,30 @@
 # Architecture
 
-servan prepares the ground for a team of coding agents and checks what they do. For
-small models it also does the agent's work and only asks for code. Interactive agents run in
-[OpenCode](https://opencode.ai), and their tasks live in
-[Beads](https://github.com/gastownhall/beads); servan drives both through their command line or
-HTTP interface.
+servan runs agents on a project and stands between them and everything else: it decides what a model
+sees, checks what it changes, and judges the result by a command. Interactive agents, such as the
+one that interviews you about scope, run in [OpenCode](https://opencode.ai). Tasks live in
+[Beads](https://github.com/gastownhall/beads) or in markdown files.
 
 ```mermaid
 flowchart LR
-    config["~/.config/servan<br/>providers, models, profiles,<br/>prices, standards, library"]
-    project[".servan.toml"]
-    sync(["servan sync"])
-    files["opencode.json<br/>agent files<br/>STANDARDS.md<br/>skills"]
-    opencode["OpenCode<br/>agent team"]
-    beads[("Beads<br/>task ledger")]
-    wiki[("wiki/ and specs/")]
-    watch(["servan watch"])
-    run(["servan run"])
-    gates(["lint, check,<br/>council, canary"])
-    human((you))
-
-    config --> sync
-    project --> sync
-    sync --> files --> opencode
-    beads -- "next task" --> run -- "work, retry" --> opencode
-    run -- "done or blocked" --> beads
-    opencode --> wiki
-    watch -- "polls, replaces full sessions" --> opencode
-    watch --> beads
-    gates -- "exit codes" --> human
-    wiki --> gates
-    human -- "talks to one agent" --> opencode
+    subgraph config [Configuration]
+        global["~/.config/servan<br/>providers with zones,<br/>models, profiles"]
+        project[".servan.toml<br/>checks, entitlements,<br/>confidential files"]
+    end
+    config --> policy{{AccessPolicy}}
+    beads[("Beads")] -- "task with a role" --> loop(["servan run"])
+    policy -- "who may see and write what" --> loop
+    subgraph house [Your network]
+        loop
+        repo[("repository")]
+        local["local models"]
+    end
+    cloud["cloud models"]
+    loop <-- "worktree, commits" --> repo
+    loop <-- "any file the role may read" --> local
+    loop <-- "no confidential file or value" --> cloud
+    loop -- "every request and refusal" --> logs[("audit logs")]
+    loop -- "done or blocked" --> beads
 ```
 
 ## Packages
@@ -50,7 +44,7 @@ flowchart LR
 | `run` | The task loop: worktree, failing tests, attempts, commit, record |
 | `engines` | Who does the work of an attempt: a plain model or a coding agent |
 | `context` | Chooses and shortens files so that a request fits the model |
-| `governance` | Entitlements and the log of refused writes |
+| `governance` | Who may see and write what, masking, audit logs |
 | `llm` | Chat completions over HTTP |
 | `agents` | Runs a coding agent without its interface |
 | `tasks` | Tasks and test verdicts |
@@ -109,6 +103,13 @@ flowchart TD
 - An attempt after which fewer tests pass is undone. When several attempts bring no progress, the
   files go back to their original state and the next attempt is asked for a different approach.
 - A crash or timeout of an agent does not decide anything. If its changes pass, the task is done.
+- When attempts keep failing on a test the tester wrote for this task, the tester has to find the
+  sentence of the task that demands it, and corrects or drops the test if there is none. The task
+  page lists such tests. Tests that came with the project are never questioned.
+- With `review = true` the engineer compares the finished work with the task once more. This is meant
+  for models without reasoning; the others have done it already and take minutes to do it again.
+- A task can name its own check. The project's check has to keep passing too, if it did before.
+- Work that stays unfinished is kept on the branch `servan/<task>`.
 - A finished task adds a page to `wiki/tasks/` in the same commit: the request, the files and
   public names that changed, the tests that failed before, and the writes servan refused. All of
   it comes from what the loop has seen; no model writes the page.
@@ -131,17 +132,39 @@ and writes them.
   a name other files use. The reason goes into the next attempt.
 
 **`opencode`** gives each attempt to OpenCode with its own tools, for models that handle them well.
+servan checks the changes, but cannot limit what the agent reads. It therefore refuses this engine
+in projects with confidential files.
 
 ### Entitlements
 
-`[entitlements.<role>]` in `.servan.toml` lists what a role may write. servan compares every change
-with it after each attempt, whichever engine made it, and undoes the rest. Some rules always
-hold: the tester writes test files only, the engineer cannot change existing tests, and no agent
-changes servan's configuration, the git hooks, CI, the standards or the wiki. Refused writes are
-logged in `.servan/logs/refused.jsonl`.
+`[entitlements.<role>]` in `.servan.toml` lists what a role may read and write. servan compares every
+change with it after each attempt and undoes the rest. Some rules always hold: the tester writes
+test files only, nobody else changes existing tests, and no agent changes servan's configuration,
+the git hooks, CI, the standards or the wiki.
 
-With the direct engine the model cannot run commands or read files at all. With OpenCode it can,
-within the permissions of its role file, and only its changes to files are checked.
+A task names its role, in the frontmatter of its file (`role: data-engineer`) or as the Beads label
+`role:data-engineer`. Without one it goes to the `engineer`.
+
+### Confidential data
+
+Every provider belongs to a zone, `local` or `external`. Files that match `[data] confidential` are
+treated like this:
+
+| | Cleared role, local model | Any other role |
+|---|---|---|
+| The files | copied into the worktree, read-only | absent from the worktree |
+| Requests | contain them, large tables only with their first lines | do not mention them, and their values are masked |
+| Test output | unchanged | masked |
+| Changes that contain identifying values | undone | undone |
+
+Clearing a role whose model is external is a configuration error for every command. Output that
+goes into the ledger is masked too, because every role can read it.
+
+The worktree is created from git, and confidential files are usually ignored there. servan copies
+them from your checkout while a cleared role works and never commits them, tracked or not.
+
+Two logs in `.servan/logs/` keep the evidence: `sent.jsonl` with the files, model, zone and number of
+masked values of each request, and `refused.jsonl` with each refused write and the reason.
 
 Every finished task adds a line with its attempts, tokens and cost to `.servan/logs/runs.jsonl`.
 
@@ -223,10 +246,13 @@ The logfile is `.servan/logs/servan.log` in projects that have a `.servan/` fold
   loop only knows passed or failed.
 - The direct engine understands imports in Python, JavaScript and TypeScript. Elsewhere it ranks
   files by name.
-- The worktree separates files, not privileges. An agent can run any command its role allows, so
-  use a container for models or repositories you do not trust. The evals do.
-- Tests written by the tester can misread the task, and the engineer cannot change them. Such a
-  task ends up blocked.
+- The check runs code a model has written, with your permissions. servan does not stop malicious
+  code from reading files by itself. Use a container for models you do not trust.
+- Masking knows the values of text files. The content of PDFs, images, spreadsheets and databases
+  cannot be recognised in other text, only the files themselves are withheld.
+- A value whose words all occur in the public files of the project is not masked.
+- The policy applies to `servan run`. Interactive OpenCode sessions follow the permissions in their
+  role files.
 - The warden replaces a subagent's session with a top-level one. The orchestrator sees its
   subagent fail and the new session carries on with the bead.
 - The OpenCode adapters were checked against version 1.18.15, the Beads adapter

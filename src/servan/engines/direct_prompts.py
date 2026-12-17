@@ -52,18 +52,16 @@ The tests pass, but they do not cover everything. Go through the task sentence b
 compare it with the code: limits, invalid input, exact messages, order, empty and unusual values.
 If everything is there, answer only with the word COMPLETE. Otherwise fix what is missing."""
 
-_ROLES = {
-    Role.ENGINEER: "You are a careful programmer. You change a project so that its tests pass and "
-                   "the task is fulfilled. Keep the names and signatures that exist. Write "
-                   "simple, complete code without placeholders. Tests are read-only.",
-    Role.TESTER: "You write tests for a task that nobody has implemented yet. Take every expected "
-                 "value from the task, and leave out what it does not specify. Write few, short "
-                 "tests, one behaviour each. Do not implement the task.",
-}
+PROGRAMMER = ("You are a careful programmer. You change a project so that its tests pass and "
+              "the task is fulfilled. Keep the names and signatures that exist. Write "
+              "simple, complete code without placeholders. Tests are read-only.")
+TESTER = ("You write tests for a task that nobody has implemented yet. Take every expected "
+          "value from the task, and leave out what it does not specify. Write few, short "
+          "tests, one behaviour each. Do not implement the task.")
 
 
-def system_text(role: Role) -> str:
-    return _ROLES[role]
+def system_text(role: str) -> str:
+    return TESTER if role == Role.TESTER else PROGRAMMER
 
 
 def task_text(assignment: Assignment) -> str:

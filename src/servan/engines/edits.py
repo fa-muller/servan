@@ -23,6 +23,14 @@ class EditError(Exception):
     """The answer cannot be applied. The message goes back to the model."""
 
 
+class ForbiddenPathError(EditError):
+    """The answer writes where the role may not."""
+
+    def __init__(self, path: str) -> None:
+        super().__init__(f"You may not change {path}. Solve the task in other files.")
+        self.path = path
+
+
 class Edit(abc.ABC):
     path: str
 
