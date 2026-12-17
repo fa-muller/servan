@@ -15,6 +15,7 @@ status: current
 ## Decisions
 
 - [Keep the deterministic parts out of the model](decisions/deterministic-shell.md)
+- [Confidential data needs clearance and a local model](decisions/confidential-data.md)
 - [A command decides when a task is done](decisions/code-decides-done.md)
 - [Small models write code, servan does the rest](decisions/small-models-write-code-only.md)
 - [Split configuration by reason to change](decisions/layered-config.md)

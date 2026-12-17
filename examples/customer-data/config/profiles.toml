@@ -1,0 +1,7 @@
+schema = 1
+
+[profiles.mixed]
+orchestrator  = "cloud/flash"
+engineer      = "cloud/flash"
+tester        = "cloud/flash"
+data-engineer = "house/qwen"

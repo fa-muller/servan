@@ -16,6 +16,12 @@ check = "uv run pytest -q"
 # setup = "npm ci"            # run once in the fresh worktree
 # attempts = 12
 
+# [data]
+# confidential = ["data/*"]   # only for cleared roles with a model in your own network
+
+# [entitlements.data]
+# confidential = true
+
 # [entitlements.engineer]     # enforced on every change; refused writes are logged
 # write = ["src/*", "tests/*"]
 # deny = ["src/generated/*"]

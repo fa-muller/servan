@@ -1,0 +1,6 @@
+customer_id;full_name;email;phone;country;since
+K-20417;Annelies Zurbriggen;annelies.zurbriggen@example.org;079 555 01 42;Schweiz;14.03.2021
+K-20418;Luca Bernasconi;l.bernasconi@example.com;+41 78 555 23 90;CH;2022-11-02
+K-20533;Maëlle Rochat;maelle.rochat@example.net;0041 76 555 77 18;Suisse;02.07.2019
+K-20611;Jonas Hägler;jonas.haegler@example.org;+49 151 5550 1234;Deutschland;2023-01-30
+K-20702;Siiri Lehtonen;siiri@example.fi;+358 40 555 6677;FI;19.12.2020

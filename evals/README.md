@@ -8,7 +8,6 @@ Does servan get more work done than the agent it drives, with the same model?
 |---|---|
 | `opencode` | One `opencode run` with the task and the command that checks the project |
 | `opencode-split` | The same, with a new session for each task of a backlog |
-| `pi` | One `pi -p` with the same prompt |
 | `servan` | `servan init`, `servan sync`, then `servan run` on the same tasks |
 
 `opencode-split` separates two effects: it has servan's fresh sessions but none of its checks and
@@ -39,36 +38,19 @@ earlier ones, so the suite also catches regressions.
 
 ## Run them
 
-You need Docker and a model. OpenCode's free models work without an account, for the OpenCode and
-servan arms only:
-
-```bash
-uv run python evals/run.py backlog --model opencode/deepseek-v4.1-flash-free --trials 3
-```
-
-For hosted models, copy `.env.example` to `.env` and fill in the keys you have. The evals call the
-makers' own APIs. `check_keys.py` tells you which keys work:
+You need Docker and an API key. Copy `.env.example` to `.env`, fill in the keys you have, and check
+them:
 
 ```bash
 uv run python evals/check_keys.py
-uv run python evals/run.py exercises --model alibaba/qwen4-35b-a3b --arms opencode,pi,servan
+uv run python evals/run.py exercises --model alibaba/qwen3.8-flash --trials 2
+uv run python evals/run.py backlog --model alibaba/qwen3.8-flash --trials 3
+uv run python evals/report.py evals/results/raw/*.jsonl
 ```
 
-The providers are `alibaba`, `deepseek`, `mistral` and `tinker`.
+The providers are `alibaba`, `deepseek`, `mistral` and `tinker`. Interrupted runs continue where they
+stopped. The containers receive the key, so use one with a spending limit.
 
-With a model on your own machine all arms can take part. For llama.cpp:
+## Results
 
-```bash
-llama-server -m gemma-4-E4B-it-qat-UD-Q4_K_XL.gguf -c 65536 -np 1 --jinja --alias gemma-4-e4b
-uv run python evals/run.py exercises --model local/gemma-4-e4b --url http://127.0.0.1:8080/v1 \
-  --arms opencode,pi,servan
-```
-
-Summarise with `uv run python evals/report.py evals/results/raw/*.jsonl`. Interrupted runs
-continue where they stopped.
-
-## First observation
-
-On the backlog, `deepseek-v4.1-flash` in plain OpenCode passed all 93 hidden tests in its first
-trial, and so did `opencode-split`. With a model that strong, the suite leaves nothing for servan
-to improve. Results for smaller local models follow.
+<!-- results -->

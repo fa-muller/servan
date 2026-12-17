@@ -1,3 +1,4 @@
 .wt/
 scratch/
+.servan/logs/
 __pycache__/

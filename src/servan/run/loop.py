@@ -6,15 +6,17 @@ write, runs the check, keeps the best state and reports the current failure to t
 from __future__ import annotations
 
 from dataclasses import replace
+from pathlib import Path
 
 from ..abstractions import ProcessRunner
 from ..config.project_config import RunConfig
 from ..engines import Assignment, Engine
 from ..errors import ConfigError
-from ..governance import AuditLog, EntitlementPolicy, Role
+from ..governance import AccessPolicy, AuditLog, Role
 from ..llm import Usage
 from ..logging_setup import get_logger
 from ..tasks import Task, Verdict
+from .confidential import ConfidentialData
 from .implementation import Implementation
 from .judge import Judge
 from .record import TaskRecorder
@@ -28,7 +30,8 @@ TESTER_TRIES = 3
 
 class TaskLoop:
     def __init__(self, engine: Engine, runner: ProcessRunner, settings: RunConfig,
-                 policy: EntitlementPolicy, audit: AuditLog, recorder: TaskRecorder) -> None:
+                 policy: AccessPolicy, data: ConfidentialData, audit: AuditLog,
+                 recorder: TaskRecorder) -> None:
         if not settings.check:
             raise ConfigError('set [run] check = "..." in .servan.toml: the command that has to '
                               "pass for a task to count as done")
@@ -38,6 +41,7 @@ class TaskLoop:
         self._check = settings.check
         self._attempts = settings.attempts or engine.default_attempts
         self._policy = policy
+        self._data = data
         self._audit = audit
         self._recorder = recorder
 
@@ -45,20 +49,37 @@ class TaskLoop:
         if self._settings.setup:
             self._runner.run("sh", "-c", self._settings.setup, cwd=workspace.path)
 
+    def open(self, root: Path) -> Workspace:
+        return Workspace(root, self._runner, self._data.files)
+
     def run(self, workspace: Workspace, task: Task) -> TaskResult:
-        judge = Judge(workspace, self._runner, self._check, self._settings.timeout_minutes * 60,
-                      self._audit)
+        self._policy.model(task.role)  # an unknown role should fail before any work
         start, given_tests, usage = workspace.head(), frozenset(workspace.test_files()), Usage()
+        workspace.reveal(False)
+        judge = self._judge(workspace, [self._check])
         before = judge.verdict()
+        if task.check:
+            # What worked before has to keep working, next to the task's own check.
+            kept = [self._check] if before.passed else []
+            judge = self._judge(workspace, [task.check, *kept])
+            before = judge.verdict()
         if before.passed:
             usage = self._write_tests(workspace, judge, task, before)
-            before = judge.verdict()
         own_tests = frozenset(workspace.test_files()) - given_tests
-        result = Implementation(task, self._check, workspace, self._engine, judge, self._policy,
-                                self._recorder, before, own_tests).run(self._attempts)
+        workspace.reveal(self._policy.cleared(task.role))
+        work = Implementation(task, task.check or self._check, workspace, self._engine, judge,
+                              self._policy, self._data, self._recorder, judge.verdict(),
+                              own_tests, self._settings.review)
+        result = work.run(self._attempts)
         if not result.passed:
             workspace.reset(start)
-        return replace(result, usage=usage + result.usage)
+        # The result ends up in the ledger, which everybody reads.
+        return replace(result, usage=usage + result.usage,
+                       failure=self._data.redactor.redact(result.failure))
+
+    def _judge(self, workspace: Workspace, checks: list[str]) -> Judge:
+        return Judge(workspace, self._runner, checks, self._settings.timeout_minutes * 60,
+                     self._audit, self._data.redactor)
 
     def _write_tests(self, workspace: Workspace, judge: Judge, task: Task,
                      before: Verdict) -> Usage:
@@ -67,8 +88,9 @@ class TaskLoop:
         start = workspace.head()
         for _ in range(TESTER_TRIES):
             workspace.reset(start)
-            assignment = Assignment(Role.TESTER, task, self._check, before,
-                                    lambda rel: self._policy.allows(Role.TESTER, rel), note)
+            assignment = Assignment(Role.TESTER, task, task.check or self._check, before,
+                                    lambda rel: self._policy.may_write(Role.TESTER, rel), note,
+                                    access=self._data.access(Role.TESTER))
             report = self._engine.work(assignment, workspace.path)
             usage += report.usage
             judge.enforce(assignment)

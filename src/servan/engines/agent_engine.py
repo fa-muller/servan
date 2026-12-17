@@ -5,9 +5,9 @@ from pathlib import Path
 from typing import ClassVar
 
 from ..agents import AgentError, CodingAgent
-from ..governance import Role
+from ..errors import ConfigError
+from ..governance import AccessPolicy, Role
 from ..llm import Usage
-from ..team.resolved_model import ResolvedModel
 from .base import Assignment, Engine, EngineReport
 
 OUTPUT_LIMIT = 6_000
@@ -16,15 +16,16 @@ OUTPUT_LIMIT = 6_000
 class AgentEngine(Engine):
     default_attempts: ClassVar[int] = 3
 
-    def __init__(self, agent: CodingAgent, models: dict[Role, ResolvedModel],
-                 timeout: float) -> None:
+    def __init__(self, agent: CodingAgent, policy: AccessPolicy, timeout: float) -> None:
+        if policy.confidential_patterns:
+            raise ConfigError("an agent with a shell can read any file, so servan cannot keep "
+                              'confidential files from it; use [run] engine = "direct"')
         self._agent = agent
-        self._models = models
+        self._policy = policy
         self._timeout = timeout
 
-    @property
-    def model_names(self) -> tuple[str, ...]:
-        return (self._models[Role.ENGINEER].qualified_id,)
+    def model_name(self, role: str) -> str:
+        return self._policy.model(role).qualified_id
 
     def review(self, assignment: Assignment, root: Path) -> EngineReport:
         """A coding agent has read the task and run the check itself."""
@@ -34,12 +35,12 @@ class AgentEngine(Engine):
         return self._run(_reconsider(assignment), assignment, root)
 
     def work(self, assignment: Assignment, root: Path) -> EngineReport:
-        prompt = _tester(assignment) if assignment.role is Role.TESTER else _engineer(assignment)
+        prompt = _tester(assignment) if assignment.role == Role.TESTER else _engineer(assignment)
         return self._run(prompt, assignment, root)
 
     def _run(self, prompt: str, assignment: Assignment, root: Path) -> EngineReport:
         try:
-            reply = self._agent.work(prompt, root, self._models[assignment.role],
+            reply = self._agent.work(prompt, root, self._policy.model(assignment.role),
                                      assignment.role, self._timeout)
         except AgentError as exc:
             return EngineReport(Usage(), str(exc))

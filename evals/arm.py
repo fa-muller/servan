@@ -17,11 +17,11 @@ TASK, WORK, OUT = Path("/task"), Path("/work"), Path("/out")
 CONFIG = Path.home() / ".config/servan"
 
 
-# Every arm talks to the same proxy on the host, which knows the key and the model settings.
-BASE_URL = os.environ.get("MODEL_URL")
-# The agents get a large window. servan has to manage with a small one.
+# Every arm calls the same API of the model's maker.
+BASE_URL, KEY = os.environ.get("MODEL_URL"), os.environ.get("MODEL_KEY", "")
+# OpenCode gets a large window. servan has to manage with half of it.
 AGENT_CONTEXT, AGENT_OUTPUT = 131_072, 32_768
-SERVAN_CONTEXT = int(os.environ.get("SERVAN_CONTEXT") or 32_768)
+SERVAN_CONTEXT = int(os.environ.get("SERVAN_CONTEXT") or 65_536)
 
 
 def sh(*argv: str, stdin: str = "", ok: bool = True) -> subprocess.CompletedProcess[str]:
@@ -60,51 +60,22 @@ def opencode_split(tasks: list[str], check: str, model: str) -> tuple[bool, Usag
     return claimed, usage, "; ".join(errors)
 
 
-def pi(tasks: list[str], check: str, model: str) -> tuple[bool, Usage, str]:
+def register_model(model: str) -> None:
+    """Tell OpenCode about the endpoint. servan has its own configuration."""
     provider, _, name = model.partition("/")
-    result = sh("pi", "-p", "--mode", "json", "--no-session", "--provider", provider,
-                "--model", name, stdin=prompt(tasks, check), ok=False)
-    usage, error = Usage(), ""
-    for line in result.stdout.splitlines():
-        try:
-            event = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        message = event.get("message") or {}
-        if event.get("type") == "message_end" and message.get("role") == "assistant":
-            used = message.get("usage") or {}
-            usage += Usage(used.get("input", 0) + used.get("cacheWrite", 0),
-                           used.get("output", 0), used.get("cacheRead", 0),
-                           (used.get("cost") or {}).get("total", 0.0))
-            error = message.get("errorMessage") or ""
-    if not usage.tokens_out:
-        error = error or result.stderr[-300:] or "no answer"
-    return result.returncode == 0 and not error, usage, error
-
-
-def register_local_model(model: str) -> None:
-    """Tell OpenCode and pi about the server. servan renders this into the project itself."""
-    provider, _, name = model.partition("/")
-    opencode_config = Path.home() / ".config/opencode/opencode.json"
-    opencode_config.parent.mkdir(parents=True, exist_ok=True)
-    opencode_config.write_text(json.dumps({"provider": {provider: {
+    config = Path.home() / ".config/opencode/opencode.json"
+    config.parent.mkdir(parents=True, exist_ok=True)
+    config.write_text(json.dumps({"provider": {provider: {
         "npm": "@ai-sdk/openai-compatible", "name": provider,
-        "options": {"baseURL": BASE_URL, "apiKey": "none"},
+        "options": {"baseURL": BASE_URL, "apiKey": f"{{env:{KEY}}}"},
         "models": {name: {"name": name, "limit": {
             "context": AGENT_CONTEXT, "output": AGENT_OUTPUT}}}}}}))
-    pi_config = Path.home() / ".pi/agent/models.json"
-    pi_config.parent.mkdir(parents=True, exist_ok=True)
-    pi_config.write_text(json.dumps({"providers": {provider: {
-        "baseUrl": BASE_URL, "api": "openai-completions",
-        "apiKey": "none",
-        "compat": {"supportsDeveloperRole": False, "supportsReasoningEffort": False},
-        "models": [{"id": name, "contextWindow": AGENT_CONTEXT, "maxTokens": AGENT_OUTPUT}]}}}))
 
 
 def servan(tasks: list[str], check: str, model: str) -> tuple[bool, Usage, str]:
     provider, _, name = model.partition("/")
     CONFIG.mkdir(parents=True, exist_ok=True)
-    kind = (f'kind = "openai-compatible"\nbase_url = "{BASE_URL}"\napi_key = "none"'
+    kind = (f'kind = "openai-compatible"\nbase_url = "{BASE_URL}"\napi_key_env = "{KEY}"'
             if BASE_URL else 'kind = "builtin"')
     ctx = f", ctx = {SERVAN_CONTEXT}" if BASE_URL else ""
     (CONFIG / "providers.toml").write_text(f"schema = 1\n[providers.{provider}]\n{kind}\n")
@@ -138,7 +109,7 @@ def servan(tasks: list[str], check: str, model: str) -> tuple[bool, Usage, str]:
     return result.returncode == 0, usage, error
 
 
-ARMS = {"opencode": opencode, "opencode-split": opencode_split, "pi": pi, "servan": servan}
+ARMS = {"opencode": opencode, "opencode-split": opencode_split, "servan": servan}
 
 
 def main() -> None:
@@ -150,7 +121,7 @@ def main() -> None:
     sh("git", "commit", "-m", "start")
     tasks = [path.read_text().strip() for path in sorted((TASK / "tasks").glob("*.md"))]
     if BASE_URL and arm != "servan":
-        register_local_model(model)
+        register_model(model)
     start = time.monotonic()
     claimed, usage, error = ARMS[arm](tasks, check, model)
     seconds = time.monotonic() - start

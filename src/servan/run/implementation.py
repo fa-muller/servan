@@ -5,10 +5,11 @@ from dataclasses import dataclass, replace
 
 from ..context import changed_definitions
 from ..engines import Assignment, Engine, EngineReport
-from ..governance import EntitlementPolicy, Role
+from ..governance import AccessPolicy, Role
 from ..llm import Usage
 from ..logging_setup import get_logger
 from ..tasks import Task, Verdict
+from .confidential import ConfidentialData
 from .judge import Judge
 from .record import TaskRecorder
 from .result import TaskResult
@@ -31,22 +32,23 @@ class Implementation:
     """Keeps the best state so far. An attempt can improve it but never make it worse."""
 
     def __init__(self, task: Task, check: str, workspace: Workspace, engine: Engine, judge: Judge,
-                 policy: EntitlementPolicy, recorder: TaskRecorder, before: Verdict,
-                 own_tests: frozenset[str]) -> None:
+                 policy: AccessPolicy, data: ConfidentialData, recorder: TaskRecorder,
+                 before: Verdict, own_tests: frozenset[str], review: bool) -> None:
         self._task = task
         self._check = check
         self._workspace = workspace
         self._engine = engine
         self._judge = judge
         self._policy = policy
+        self._data = data
         self._recorder = recorder
         self._own_tests = own_tests
+        self._with_review = review
         self._tests = frozenset(workspace.test_files())
         self._base = self._best = _State(workspace.head(), before)
         self._proof = tuple(failure.test for failure in before.failures) or (
             () if before.passed else ("the check as a whole",))
         self._usage = Usage()
-        self._refused: set[str] = set()
         self._revised: tuple[str, ...] = ()
         self._note = ""
         self._stuck = 0
@@ -68,10 +70,10 @@ class Implementation:
         assignment = self._assignment()
         report = self._engine.work(assignment, self._workspace.path)
         self._usage += report.usage
+        self._judge.note_refusals(assignment, report.refused)
         refused = self._judge.enforce(assignment)
-        self._refused |= set(refused)
         if not self._workspace.changed_files():
-            self._note = report.problem or _refusal(refused) or "No file was changed."
+            self._note = report.problem or refused or "No file was changed."
             self._stuck += 1
             _log.info("%s attempt %d: no change, %s", self._task.id, number, self._note)
             return False
@@ -84,26 +86,31 @@ class Implementation:
         else:
             self._workspace.commit(f"[{self._task.id}] attempt {number}")
             self._best = _State(self._workspace.head(), verdict)
-            self._note = _refusal(refused)
+            self._note = refused
         return verdict.passed
 
     def _finish(self, attempts: int) -> TaskResult:
-        """One look at the task once the check passes, then record and commit."""
+        if self._with_review:
+            self._review()
+        self._recorder.record(self._workspace, self._task, self._base.commit, self._proof,
+                              attempts, self._engine.model_name(self._task.role),
+                              tuple(dict.fromkeys(self._judge.refused)), self._revised)
+        self._workspace.amend_since(self._base.commit, f"[{self._task.id}] {self._task.title}")
+        return TaskResult(self._task, True, attempts, self._usage, self._proof)
+
+    def _review(self) -> None:
+        """Another look at the task. Changes stay only if the check still passes."""
         assignment = self._assignment()
         self._usage += self._engine.review(assignment, self._workspace.path).usage
         self._judge.enforce(assignment)
         if self._workspace.changed_files() and not self._judge.verdict().passed:
             self._workspace.reset(self._best.commit)
-        self._recorder.record(self._workspace, self._task, self._base.commit, self._proof,
-                              attempts, self._engine.model_names, tuple(sorted(self._refused)),
-                              self._revised)
-        self._workspace.amend_since(self._base.commit, f"[{self._task.id}] {self._task.title}")
-        return TaskResult(self._task, True, attempts, self._usage, self._proof)
 
     def _doubt_tests(self) -> None:
         """The tester may correct its own tests. Tests that came with the project stand."""
         assignment = replace(self._assignment(), role=Role.TESTER,
-                             may_write=self._own_tests.__contains__)
+                             may_write=self._own_tests.__contains__,
+                             access=self._data.access(Role.TESTER))
         report: EngineReport = self._engine.reconsider(assignment, self._workspace.path)
         self._usage += report.usage
         self._judge.enforce(assignment)
@@ -158,15 +165,11 @@ class Implementation:
                           failure=self._best.verdict.output or self._note, branch=branch)
 
     def _assignment(self) -> Assignment:
-        return Assignment(Role.ENGINEER, self._task, self._check, self._best.verdict,
-                          lambda rel: self._policy.allows(Role.ENGINEER, rel, self._tests),
+        role = self._task.role
+        return Assignment(role, self._task, self._check, self._best.verdict,
+                          lambda rel: self._policy.may_write(role, rel, self._tests),
                           self._note, tuple(self._workspace.changed_since(self._base.commit)),
-                          self._stuck)
-
-
-def _refusal(refused: list[str]) -> str:
-    return (f"Your changes to {', '.join(refused)} were undone because you may not write there."
-            if refused else "")
+                          self._stuck, self._data.access(role))
 
 
 def _undone(verdict: Verdict, best: Verdict) -> str:

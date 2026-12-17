@@ -3,11 +3,11 @@ from __future__ import annotations
 
 import abc
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import ClassVar
 
-from ..governance import Role
+from ..governance import Access
 from ..llm import Usage
 from ..tasks import Task, Verdict
 
@@ -19,7 +19,7 @@ class Assignment:
     `verdict` is the current state, `note` what became of the last attempt, and `stuck` how many
     attempts in a row brought no progress.
     """
-    role: Role
+    role: str
     task: Task
     check: str
     verdict: Verdict
@@ -27,22 +27,26 @@ class Assignment:
     note: str = ""
     touched: tuple[str, ...] = ()
     stuck: int = 0
+    access: Access = field(default_factory=Access)
 
 
 @dataclass(frozen=True, slots=True)
 class EngineReport:
-    """`problem` says why nothing usable came back, in words the next attempt can use."""
+    """`problem` says why nothing usable came back, in words the next attempt can use.
+
+    `refused` are paths the engine did not write because the role may not.
+    """
     usage: Usage
     problem: str = ""
+    refused: tuple[str, ...] = ()
 
 
 class Engine(abc.ABC):
     default_attempts: ClassVar[int]
 
-    @property
     @abc.abstractmethod
-    def model_names(self) -> tuple[str, ...]:
-        """The models that write code, for the record of a task."""
+    def model_name(self, role: str) -> str:
+        """For the record of a task."""
 
     @abc.abstractmethod
     def review(self, assignment: Assignment, root: Path) -> EngineReport:

@@ -4,24 +4,56 @@ from __future__ import annotations
 from dataclasses import dataclass
 from pathlib import Path
 
+import yaml
+from pydantic import BaseModel, ConfigDict, ValidationError
+
+from ..errors import ConfigError
 from ..ledger.base import TaskRecord
+
+DEFAULT_ROLE = "engineer"
+ROLE_LABEL = "role:"
+
+
+class _Head(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+
+    role: str = DEFAULT_ROLE
+    check: str | None = None
 
 
 @dataclass(frozen=True, slots=True)
 class Task:
+    """`role` is the member of the team that implements it. `check` replaces the project's check."""
     id: str
     title: str
     body: str
+    role: str = DEFAULT_ROLE
+    check: str | None = None
 
     @classmethod
     def from_record(cls, record: TaskRecord) -> Task:
+        """The label `role:data-engineer` assigns a role, the metadata key `check` a check."""
         parts = [record.description]
         if record.acceptance_criteria:
             parts.append(f"Acceptance criteria:\n{record.acceptance_criteria}")
-        return cls(record.id, record.title, "\n\n".join(part for part in parts if part))
+        roles = [label.removeprefix(ROLE_LABEL) for label in record.labels
+                 if label.startswith(ROLE_LABEL)]
+        if len(roles) > 1:
+            raise ConfigError(f"task {record.id} has more than one role label: {', '.join(roles)}")
+        return cls(record.id, record.title, "\n\n".join(part for part in parts if part),
+                   roles[0] if roles else DEFAULT_ROLE,
+                   str(record.metadata["check"]) if "check" in record.metadata else None)
 
     @classmethod
     def from_file(cls, path: Path) -> Task:
-        body = path.read_text(encoding="utf-8").strip()
+        """Markdown, with `role` and `check` in optional frontmatter."""
+        body, head = path.read_text(encoding="utf-8").strip(), _Head()
+        if body.startswith("---\n"):
+            text, _, body = body[4:].partition("\n---")
+            body = body.strip()
+            try:
+                head = _Head.model_validate(yaml.safe_load(text) or {})
+            except (yaml.YAMLError, ValidationError) as exc:
+                raise ConfigError(f"{path}: invalid frontmatter: {exc}") from exc
         title = body.partition("\n")[0].lstrip("# ").strip() if body else path.stem
-        return cls(path.stem, title, body)
+        return cls(path.stem, title, body, head.role, head.check)

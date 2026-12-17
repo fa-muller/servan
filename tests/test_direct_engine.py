@@ -1,15 +1,23 @@
 """The engine that asks a plain model for files. The model is scripted."""
 import pytest
+from fakes import FixedClock
 
-from servan.config import ConfigError
+from servan.config import ConfigError, ModelSpec, ProjectConfig, ProviderConfig, Zone
 from servan.context import ContextBuilder, estimate_tokens, outline
 from servan.context.relevance import rank
-from servan.engines import Assignment, DirectEngine
+from servan.engines import (
+    Assignment,
+    ConfiguredRoleModels,
+    DirectEngine,
+    RoleModel,
+    RoleModels,
+)
 from servan.engines.edits import EditError, Patch, parse_reply
 from servan.errors import ProcessError
-from servan.governance import EntitlementPolicy, Role
+from servan.governance import AccessPolicy, AuditLog, Role
 from servan.llm import ChatModel, Completion, LlmError, Usage
 from servan.tasks import Task, Verdict, read_failure
+from servan.team import ResolvedModel
 
 GAME = "class BowlingGame:\n    def roll(self, pins):\n        pass\n"
 GAME_TEST = "from bowling import BowlingGame\n\ndef test_roll():\n    BowlingGame().roll(1)\n"
@@ -40,6 +48,19 @@ class NoGit:
         raise ProcessError("not a repository")
 
 
+class OneModel(RoleModels):
+    def __init__(self, chat, window):
+        self._model = RoleModel(chat, window, "test", Zone.LOCAL)
+
+    def for_role(self, role):
+        return self._model
+
+
+PROVIDER = ProviderConfig(kind="openai-compatible", base_url="http://localhost:1/v1")
+POLICY = AccessPolicy(ProjectConfig(), {role: ResolvedModel.from_spec(
+    "m", ModelSpec(provider="p", id="m", ctx=2_048), PROVIDER) for role in Role})
+
+
 @pytest.fixture
 def project(tmp_path):
     (tmp_path / "bowling.py").write_text(GAME)
@@ -50,13 +71,13 @@ def project(tmp_path):
 def work(project, *replies, window=8_192, verdict=None, note="", stuck=0,
          method="work"):
     model = ScriptedModel(*replies)
-    policy = EntitlementPolicy({})
     tests = frozenset({"test_bowling.py"})
     assignment = Assignment(Role.ENGINEER, Task("t", "Bowling", "Implement bowling.py"), "pytest",
                             verdict or Verdict(False, "it failed"),
-                            lambda rel: policy.allows(Role.ENGINEER, rel, tests), note,
+                            lambda rel: POLICY.may_write(Role.ENGINEER, rel, tests), note,
                             stuck=stuck)
-    engine = DirectEngine(dict.fromkeys(Role, (model, window)), ContextBuilder(NoGit()))
+    engine = DirectEngine(OneModel(model, window), ContextBuilder(NoGit()),
+                          AuditLog(project / ".audit", FixedClock()))
     return getattr(engine, method)(assignment, project), model
 
 
@@ -130,8 +151,8 @@ def test_request_and_answer_always_fit_the_window(project, window):
 
 def test_window_and_task_size_are_checked(project):
     with pytest.raises(ConfigError, match="at least 4096"):
-        work(project, window=2_048)
-    engine = DirectEngine(dict.fromkeys(Role, (ScriptedModel(), 4_096)), ContextBuilder(NoGit()))
+        ConfiguredRoleModels(POLICY, None, 1).for_role("engineer")
+    engine = DirectEngine(OneModel(ScriptedModel(), 4_096), ContextBuilder(NoGit()), None)
     task = Task("big", "Big", "word " * 5_000)
     with pytest.raises(ConfigError, match="split it"):
         engine.work(Assignment(Role.ENGINEER, task, "c", Verdict(False), lambda _: True), project)
@@ -194,3 +215,13 @@ def test_review_accepts_complete_work_and_applies_fixes(project):
     assert "sentence by sentence" in prompt_of(model)
     work(project, answer("bowling.py", DONE), method="review")
     assert (project / "bowling.py").read_text() == DONE
+
+
+def test_servans_own_files_are_not_sent(project):
+    for rel in ("AGENTS.md", "opencode.json", "wiki/index.md", "tools/wiki-status.sh", "uv.lock"):
+        (project / rel).parent.mkdir(exist_ok=True)
+        (project / rel).write_text("noise")
+    (project / "STANDARDS.md").write_text("Use type hints.")
+    _, model = work(project, answer("bowling.py", DONE))
+    assert "noise" not in prompt_of(model) and "AGENTS.md" not in prompt_of(model)
+    assert "Use type hints." in prompt_of(model)

@@ -20,6 +20,25 @@ checked before any command acts.
 API keys stay in environment variables. `providers.toml` names the variable, and the generated
 `opencode.json` refers to it as `{env:NAME}`.
 
+## Providers and zones
+
+```toml
+[providers.house]
+kind = "openai-compatible"
+base_url = "http://gpu-box:8000/v1"
+api_key = "none"
+zone = "local"
+
+[providers.deepseek]
+kind = "openai-compatible"
+base_url = "https://api.deepseek.com/v1"
+api_key_env = "DEEPSEEK_API_KEY"
+```
+
+A provider is external unless it says `zone = "local"`. servan accepts that only for an address on
+this machine or in a private network: `localhost`, private IP addresses, names without a dot, and
+names that end in `.local`, `.lan`, `.internal`, `.home.arpa` or `.ts.net`.
+
 ## A project
 
 ```toml
@@ -42,12 +61,24 @@ check = "uv run pytest -q"     # has to pass for a task to count as done
 setup = "npm ci"               # optional, once per worktree
 engine = "direct"              # or "opencode"
 attempts = 12                  # per task; by default 12 for direct, 3 for opencode
+review = false                 # true: compare finished work with the task once more
 timeout_minutes = 20           # for one attempt
 
+[data]
+confidential = ["data/*", "*.pii.csv"]
+identifying = ["name", "email"]    # columns that identify people; by default all
+
+[entitlements.data-engineer]
+confidential = true            # needs a model in the local zone
+write = ["pipelines/*"]        # `*` crosses folders
+
 [entitlements.engineer]
-write = ["src/*", "tests/*"]   # `*` crosses folders
+read = ["src/*", "tests/*"]    # by default everything that is not confidential
+write = ["src/*", "tests/*"]
 deny = ["src/generated/*"]     # beats write
 ```
+
+Check the result with `servan access`, and for a single file with `servan access data/customers.csv`.
 
 The direct engine needs an `openai-compatible` provider and a `ctx` for the engineer's and the
 tester's model. `options` in `models.toml` adds fields to each request, for example to switch off

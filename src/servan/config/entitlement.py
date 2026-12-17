@@ -1,4 +1,4 @@
-"""What a role may write, from `[entitlements.<role>]` in .servan.toml."""
+"""What a role may see and write, from `[entitlements.<role>]` in .servan.toml."""
 from __future__ import annotations
 
 import fnmatch
@@ -10,12 +10,17 @@ class Entitlement(BaseModel):
     """Glob patterns over posix paths. `*` crosses folders, and `deny` beats `write`."""
     model_config = ConfigDict(extra="forbid", frozen=True)
 
+    read: tuple[str, ...] = ("*",)
     write: tuple[str, ...] = ("*",)
     deny: tuple[str, ...] = ()
+    confidential: bool = False
 
-    def allows(self, rel: str) -> bool:
-        return _matches(rel, self.write) and not _matches(rel, self.deny)
+    def may_read(self, rel: str) -> bool:
+        return matches(rel, self.read)
+
+    def may_write(self, rel: str) -> bool:
+        return matches(rel, self.write) and not matches(rel, self.deny)
 
 
-def _matches(rel: str, patterns: tuple[str, ...]) -> bool:
+def matches(rel: str, patterns: tuple[str, ...]) -> bool:
     return any(fnmatch.fnmatchcase(rel, pattern) for pattern in patterns)
