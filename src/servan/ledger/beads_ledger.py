@@ -24,6 +24,15 @@ class BeadsLedger(TaskLedger):
     def ready(self) -> list[TaskRecord]:
         return self._query("ready", "--limit", "0")
 
+    def claim(self, task_id: str) -> None:
+        self._bd("update", task_id, "--claim")
+
+    def close(self, task_id: str, reason: str) -> None:
+        self._bd("close", task_id, "--reason", reason)
+
+    def block(self, task_id: str, note: str) -> None:
+        self._bd("update", task_id, "--status", "blocked", "--append-notes", note)
+
     def annotate(self, task_id: str, note: str) -> None:
         self._bd("update", task_id, "--append-notes", note)
 

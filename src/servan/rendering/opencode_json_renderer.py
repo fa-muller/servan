@@ -11,6 +11,8 @@ from ..config.provider import ProviderConfig, ProviderKind
 from ..team.resolver import Team
 from .base import Artifact, Renderer, text_artifact
 
+MAX_OUTPUT = 32_000
+
 
 class OpencodeJsonRenderer(Renderer):
     def plan(self, team: Team, config: GlobalConfig, project: ProjectConfig,
@@ -32,7 +34,11 @@ class OpencodeJsonRenderer(Renderer):
             block = blocks.setdefault(model.provider_name, {
                 "npm": "@ai-sdk/openai-compatible", "name": model.provider_name,
                 "options": _options(model.provider), "models": {}})
-            block["models"][model.model_id] = {"name": model.alias}
+            entry: dict[str, Any] = {"name": model.alias}
+            if model.ctx:
+                # Without limits OpenCode does not know when to compact a conversation.
+                entry["limit"] = {"context": model.ctx, "output": min(model.ctx // 4, MAX_OUTPUT)}
+            block["models"][model.model_id] = entry
         return blocks
 
 

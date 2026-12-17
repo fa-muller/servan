@@ -27,6 +27,9 @@ class TaskRecord(BaseModel):
 
     id: str
     title: str = ""
+    description: str = ""
+    acceptance_criteria: str = ""
+    issue_type: str = "task"
     status: str = ""
     priority: int | None = None
     closed_at: datetime | None = None
@@ -40,6 +43,17 @@ class TaskLedger(abc.ABC):
     @abc.abstractmethod
     def ready(self) -> list[TaskRecord]:
         """Open tasks with no unresolved blockers."""
+
+    @abc.abstractmethod
+    def claim(self, task_id: str) -> None:
+        """Mark a task as being worked on."""
+
+    @abc.abstractmethod
+    def close(self, task_id: str, reason: str) -> None: ...
+
+    @abc.abstractmethod
+    def block(self, task_id: str, note: str) -> None:
+        """Take a task out of the ready queue until a human has looked at it."""
 
     @abc.abstractmethod
     def annotate(self, task_id: str, note: str) -> None:

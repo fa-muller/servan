@@ -1,3 +1,3 @@
-from .app import app, run
+from .app import app, entry_point
 
-__all__ = ["app", "run"]
+__all__ = ["app", "entry_point"]
