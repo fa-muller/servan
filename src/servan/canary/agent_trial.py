@@ -1,4 +1,4 @@
-"""Runs a golden bead through the OpenCode CLI.
+"""Gives a golden bead to a coding agent and runs its check.
 
 A golden bead is a markdown task. Optional YAML frontmatter names the shell command that
 decides whether the task succeeded: `check: npm test`.
@@ -10,6 +10,7 @@ from pathlib import Path
 import yaml
 
 from ..abstractions import ProcessRunner
+from ..agents import AgentError, CodingAgent
 from ..errors import ConfigError, MissingToolError, ProcessError
 from ..logging_setup import get_logger
 from ..team.resolved_model import ResolvedModel
@@ -20,19 +21,19 @@ _log = get_logger("canary.trial")
 DEFAULT_CHECK = "uv run pytest -q"
 
 
-class OpenCodeTrial(BeadTrial):
-    def __init__(self, runner: ProcessRunner) -> None:
+class AgentTrial(BeadTrial):
+    def __init__(self, agent: CodingAgent, runner: ProcessRunner) -> None:
+        self._agent = agent
         self._runner = runner
 
-    def trial(self, worktree: Path, bead: Path, model: ResolvedModel) -> bool:
+    def trial(self, worktree: Path, bead: Path, model: ResolvedModel, role: str) -> bool:
         instructions, check = parse_bead(bead)
         try:
-            self._runner.run("opencode", "run", "--model", model.qualified_id,
-                             instructions, cwd=worktree)
+            self._agent.work(instructions, worktree, model, role)
             self._runner.run("sh", "-c", check, cwd=worktree)
         except MissingToolError:
             raise
-        except ProcessError as exc:
+        except (AgentError, ProcessError) as exc:
             _log.info("%s failed %s: %s", model.alias, bead.name, exc)
             return False
         return True

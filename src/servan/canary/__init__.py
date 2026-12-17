@@ -1,5 +1,5 @@
-from .opencode_trial import OpenCodeTrial
+from .agent_trial import AgentTrial
 from .runner import CanaryReport, CanaryRunner
 from .trial import BeadTrial
 
-__all__ = ["BeadTrial", "CanaryReport", "CanaryRunner", "OpenCodeTrial"]
+__all__ = ["AgentTrial", "BeadTrial", "CanaryReport", "CanaryRunner"]

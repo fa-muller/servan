@@ -7,8 +7,9 @@ import pytest
 from fakes import RecordingRunner
 from typer.testing import CliRunner
 
-from servan.canary import CanaryRunner, OpenCodeTrial
-from servan.canary.opencode_trial import parse_bead
+from servan.agents import OpenCodeAgent
+from servan.canary import AgentTrial, CanaryRunner
+from servan.canary.agent_trial import parse_bead
 from servan.canary.trial import BeadTrial
 from servan.cli.app import app
 from servan.config import GlobalConfig, ModelSpec, ProjectConfig, ProviderConfig
@@ -31,7 +32,7 @@ class Failing:
     def __init__(self, broken, error):
         self._broken, self._error = broken, error
 
-    def run(self, *argv, cwd=None):
+    def run(self, *argv, cwd=None, **_):
         if argv[0] == self._broken:
             raise self._error
         return ""
@@ -43,7 +44,7 @@ class FakeTrial(BeadTrial):
     def __init__(self, failing_ids: set[str]) -> None:
         self._failing = failing_ids
 
-    def trial(self, worktree, bead, model) -> bool:
+    def trial(self, worktree, bead, model, role) -> bool:
         return not (model.model_id in self._failing and bead.stem in {"b2", "b4"})
 
 
@@ -74,7 +75,7 @@ def test_missing_opencode_stops_the_canary(tmp_path):
     _beads(tmp_path)
     runner = Failing("opencode", MissingToolError("`opencode` not found on PATH"))
     with pytest.raises(MissingToolError):
-        CanaryRunner(_config(), OpenCodeTrial(runner), runner).run(
+        CanaryRunner(_config(), AgentTrial(OpenCodeAgent(runner), runner), runner).run(
             tmp_path, ProjectConfig(profile="test"), "engineer", "local/new")
 
 
@@ -82,7 +83,7 @@ def test_incumbent_that_passes_nothing_proves_nothing(tmp_path):
     _beads(tmp_path)
     runner = Failing("sh", ProcessError("2 failed"))
     with pytest.raises(ConfigError, match="passes none of the golden beads"):
-        CanaryRunner(_config(), OpenCodeTrial(runner), runner).run(
+        CanaryRunner(_config(), AgentTrial(OpenCodeAgent(runner), runner), runner).run(
             tmp_path, ProjectConfig(profile="test"), "engineer", "local/new")
 
 
@@ -143,7 +144,7 @@ def canary_env(tmp_path, monkeypatch):
 
 def _patch_trial(monkeypatch, trial: BeadTrial) -> None:
     cli = importlib.import_module("servan.cli.app")
-    monkeypatch.setattr(cli, "OpenCodeTrial", lambda runner: trial)
+    monkeypatch.setattr(cli, "AgentTrial", lambda agent, runner: trial)
     monkeypatch.setattr(cli, "SubprocessRunner", RecordingRunner)
 
 

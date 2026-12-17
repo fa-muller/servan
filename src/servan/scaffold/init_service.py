@@ -43,13 +43,14 @@ class InitService:
         self._runner = runner
         self._survey = survey
 
-    def plan(self, root: pathlib.Path, *, scan: bool = False) -> list[InitAction]:
+    def plan(self, root: pathlib.Path, *, scan: bool = False,
+             with_ledger: bool = True) -> list[InitAction]:
         root = root.expanduser().resolve()
         if not (root / ".git").exists():
             raise ScaffoldError(f"{root} is not a git repo; run `git init` first")
         actions = [self._file_action(root, rel, content)
                    for rel, content in sorted(self._templates.read_files().items())]
-        if not (root / ".beads").exists():
+        if with_ledger and not (root / ".beads").exists():
             actions.append(InitAction(ActionKind.RUN, "bd init"))
         hooks = self._hooks_path(root)
         if hooks is None:
@@ -61,9 +62,10 @@ class InitService:
                                       "raw/survey/inventory.{md,json}"))
         return actions
 
-    def apply(self, root: pathlib.Path, *, scan: bool = False) -> list[InitAction]:
+    def apply(self, root: pathlib.Path, *, scan: bool = False,
+              with_ledger: bool = True) -> list[InitAction]:
         """Carry out the plan and return it."""
-        actions = self.plan(root, scan=scan)
+        actions = self.plan(root, scan=scan, with_ledger=with_ledger)
         root = root.expanduser().resolve()
         files = self._templates.read_files()
         # Before anything is written, or the inventory would describe the scaffold.

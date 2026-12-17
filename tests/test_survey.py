@@ -21,7 +21,7 @@ class FakeRunner:
         self._files = files
         self._git_stats = git_stats
 
-    def run(self, *argv: str, cwd: pathlib.Path | None = None) -> str:
+    def run(self, *argv, cwd=None, **_):
         if argv[:2] == ("git", "ls-files"):
             return self._files.replace("\n", "\0")
         if not self._git_stats:
@@ -84,7 +84,7 @@ def test_collects_every_section_without_git(repo):
 
 def test_fallback_walker_skips_junk_dirs(repo):
     class NoGit:
-        def run(self, *argv, cwd=None):
+        def run(self, *argv, cwd=None, **_):
             raise ProcessError("not a git repo")
 
     report = collect(repo, NoGit())

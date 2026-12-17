@@ -7,8 +7,9 @@ from typing import Protocol
 
 
 class ProcessRunner(Protocol):
-    def run(self, *argv: str, cwd: Path | None = None) -> str:
-        """Return stdout; raise ProcessError on a non-zero exit."""
+    def run(self, *argv: str, cwd: Path | None = None, stdin: str = "",
+            timeout: float | None = None) -> str:
+        """Return stdout; raise ProcessError on a non-zero exit or after `timeout` seconds."""
         ...
 
 

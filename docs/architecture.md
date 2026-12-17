@@ -1,7 +1,7 @@
 # Architecture
 
 servan prepares the ground for a team of coding agents and checks what they do. It calls models
-in one place only, the council. The agents themselves run in
+directly in one place only, the council. The agents run in
 [OpenCode](https://opencode.ai), and their tasks live in
 [Beads](https://github.com/gastownhall/beads); servan drives both through their command line or
 HTTP interface.
@@ -16,13 +16,15 @@ flowchart LR
     beads[("Beads<br/>task ledger")]
     wiki[("wiki/ and specs/")]
     watch(["servan watch"])
+    run(["servan run"])
     gates(["lint, check,<br/>council, canary"])
     human((you))
 
     config --> sync
     project --> sync
     sync --> files --> opencode
-    opencode <--> beads
+    beads -- "next task" --> run -- "work, retry" --> opencode
+    run -- "done or blocked" --> beads
     opencode --> wiki
     watch -- "polls, replaces full sessions" --> opencode
     watch --> beads
@@ -45,6 +47,8 @@ flowchart LR
 | `lint` | Wiki and spec pages: one rule per file |
 | `check` | The machine-checkable part of the standards |
 | `council` | Votes on contested specs, one backend per API style |
+| `agents` | Runs a coding agent without its interface |
+| `run` | The task loop: worktree, failing tests, attempts, commit |
 | `canary` | Model comparison on golden beads |
 | `observability` | Sessions, context warden, metrics, cost |
 | `ledger` | What servan needs from a task ledger, implemented with `bd` |
@@ -64,11 +68,44 @@ To extend servan you add a class beside an existing one:
 |---|---|---|
 | a lint rule | `LintRule` | `lint/rules/__init__.py` |
 | another agent harness | `Renderer` | `rendering/sync_service.py` |
+| another coding agent | `CodingAgent` | `cli/app.py` |
 | a model API for the council | `VoterBackend` | `cli/app.py` |
 | another task ledger | `TaskLedger` | `cli/app.py` |
 
 `sync` runs in two steps. Each renderer returns planned artifacts, and writing starts once all
 of them have succeeded. `sync --check` is the same plan without the second step.
+
+## The task loop
+
+`servan run` takes a task from the ledger, or from a markdown file, and works on it in a scratch
+git worktree.
+
+```mermaid
+flowchart TD
+    task[next ready bead] --> before{check fails<br/>already?}
+    before -- no --> tester[tester writes tests] --> red{do they fail?}
+    red -- "no, once more" --> tester
+    red -- yes --> engineer
+    before -- yes --> engineer[engineer works<br/>in a fresh session]
+    engineer --> restore[servan restores<br/>existing tests] --> after{check passes?}
+    after -- "no: output goes into<br/>the next attempt" --> engineer
+    after -- yes --> commit[commit, fast-forward<br/>your branch, close bead]
+    after -- "attempts used up" --> block[reset, block bead,<br/>keep output in its notes]
+```
+
+- The check is a shell command from `.servan.toml`. Its exit status decides whether a task is
+  done; what the agent says about its own work is not read.
+- A check that passes before any work proves nothing about the task. The tester then writes
+  tests that fail, and servan keeps only its changes to test files. If it cannot produce a
+  failing test, the task goes ahead and the result says that no test failed before the work.
+- The engineer's edits to existing test files are undone before the check runs.
+- Each attempt is a new session with the task and the end of the last output. The files of the
+  previous attempt stay.
+- A crash or timeout of the agent does not decide anything. If its changes pass, the task is done.
+- Nothing is committed to `main` or `master`, and your uncommitted changes are left alone. The
+  agent does not see them either.
+
+Every finished task adds a line with its attempts, tokens and cost to `.servan/logs/runs.jsonl`.
 
 ## The council
 
@@ -84,7 +121,9 @@ A spec marked as contested goes to a vote with `servan council SPEC.md`.
 4. After `max_cycles` rounds (two by default) the boss model phrases the one question a human
    has to answer, and the command exits with 4.
 
-Votes are validated against a schema, and the minutes in `wiki/meetings/` keep every objection,
+Providers with an OpenAI-compatible URL are called directly. For the ones OpenCode handles itself,
+such as `anthropic` in the example config, servan asks through `opencode run`. Votes are validated
+against a schema, and the minutes in `wiki/meetings/` keep every objection,
 including the ones that lost.
 
 ## The context warden
@@ -133,14 +172,20 @@ The same poll feeds `http://127.0.0.1:9105/metrics` for Prometheus. There is a
 | 3 | findings from `lint` or `check`, drift from `sync --check` |
 | 4 | the council needs a human decision |
 | 5 | the canary found a regression |
+| 6 | `run` left a task undone |
 
 The logfile is `.servan/logs/servan.log` in projects that have a `.servan/` folder and
 `~/.local/state/servan/servan.log` elsewhere.
 
 ## Known limits
 
-- Council voters need an OpenAI-compatible endpoint. Providers that OpenCode handles itself, such
-  as `anthropic` in the example config, have no URL servan could call.
+- `run` works on one task at a time. Independent tasks could run in parallel worktrees, but
+  landing them would need merge handling.
+- The worktree separates files, not privileges. An agent can run any command its role allows, so
+  use a container for models or repositories you do not trust. The evals do.
+- Tests written by the tester can misread the task, and the engineer cannot change them. Such a
+  task ends up blocked.
 - The warden replaces a subagent's session with a top-level one. The orchestrator sees its
   subagent fail and the new session carries on with the bead.
-- The OpenCode adapter was checked against version 1.18.15 and the Beads adapter against 1.3.4.
+- The OpenCode adapters were checked against version 1.18.15, the Beads adapter
+  against 1.3.4.
