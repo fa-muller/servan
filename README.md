@@ -2,121 +2,157 @@
 
 [![CI](https://github.com/fablukm/servan/actions/workflows/ci.yml/badge.svg)](https://github.com/fablukm/servan/actions/workflows/ci.yml)
 
-*A house spirit for multi-agent coding.* In Swiss folklore, the servan quietly keeps the
-household running. This servan scaffolds, configures, and audits a role-split AI coding
-team (OpenCode + Ollama/APIs) — it is the thin deterministic layer around the agents,
-not an agent framework itself.
+servan sets up a team of coding agents for a repository and keeps it in check. The agents run in
+[OpenCode](https://opencode.ai), on local models through [Ollama](https://ollama.com) or on
+hosted ones, and take their tasks from [Beads](https://github.com/gastownhall/beads).
 
-> **Meta note:** this repository is itself being developed by an AI coding agent
-> (Kimi Code CLI running K3). Layer map and rules for that agent: see `AGENTS.md`.
-> The confusingly-similar files under `src/servan/template/` are *product data* servan ships to
-> end-user projects — not this repo's own configuration.
+In Swiss folklore, a *servan* is a house spirit that keeps the household running.
 
-## What it does
+## Why
+
+Role prompts are the easy part of a multi-agent setup. The trouble starts around them: contexts
+fill up, agents forget what was decided, a new model does worse than the old one, and a
+design debate between agents never ends. servan handles these with ordinary code, so the result
+does not depend on a model remembering an instruction.
+
+| Problem | What servan does |
+|---|---|
+| Each project has its own copy of the model settings | Layered TOML, rendered by `sync`; `sync --check` finds drift |
+| Agents forget between sessions | A wiki with typed pages and a task ledger in git, checked by `lint` |
+| A context fills up in the middle of a task | `watch` asks for a progress note, then replaces the session and names the task to resume |
+| A model swap makes things worse | `canary` runs both models on known tasks in separate worktrees |
+| Nobody can settle a contested design | `council` collects independent votes, limits the rounds and hands a deadlock to you |
+| House rules exist only in prompts | `check` enforces the ones a program can check |
+| An agent meets an unfamiliar codebase | `survey` collects facts first, and agents mark their own conclusions as hypotheses |
+
+## How it fits together
+
+```mermaid
+flowchart LR
+    you((you)) <-- "scope, approval" --> product
+    you -- "go" --> orchestrator
+    subgraph opencode [OpenCode]
+        product
+        orchestrator --> architect & engineer & tester & reviewer & librarian
+    end
+    product -- backlog --> beads[(Beads)]
+    beads -- "one task at a time" --> orchestrator
+    librarian --> wiki[(wiki)]
+    config[TOML layers] --> sync([servan sync]) --> opencode
+    watch([servan watch]) -- "context, cost" --> opencode
+    wiki --> gates([lint, check, council, canary]) -- "exit codes" --> you
+```
+
+You plan with `product` and give the orchestrator the go-ahead. It passes one task at a time to a
+specialist and gets a short report back. Agents never talk to each other; what is worth keeping
+goes into the ledger or the wiki. Commits stay local until you push them.
+
+The template ships eleven roles: product, orchestrator, architect, engineer, tester, reviewer,
+data, designer, researcher, librarian and surveyor.
+
+## Try it
+
+```bash
+git clone https://github.com/fablukm/servan.git && cd servan
+uv tool install .
+mkdir -p ~/.config/servan
+cp -r examples/config/*.toml examples/standards examples/library ~/.config/servan/
+```
+
+Two commands need neither a model nor any setup in the target repository:
+
+```bash
+cd some-repo
+servan survey            # inventory in raw/survey/: languages, dependencies, hot spots, TODOs
+servan init --dry-run    # what adopting servan would add
+```
+
+A project's configuration is short:
+
+```toml
+profile = "local-36gb"
+standards = ["base", "react-typescript"]
+
+[team]
+skills = ["react-quality"]
+```
+
+`servan sync` turns it into OpenCode files, and `--check` notices when someone edits them by hand:
+
+```console
+$ servan sync
+  default model ollama/qwen3.6:27b
+  architect -> ollama/deepseek-r1:32b
+  engineer -> ollama/qwen3.6:27b
+  reviewer -> ollama/glm-4.7-flash
+  ...
+  standards: base, react-typescript
+  library skill react-quality installed
+8 of 14 artifacts updated.
+
+$ servan sync --check
+drift: .opencode/agent/reviewer.md (reviewer -> ollama/glm-4.7-flash)
+$ echo $?
+3
+```
+
+[Getting started](docs/getting-started.md) covers new projects, adopting an existing repository
+and removing servan again.
+
+## Commands
 
 | Command | Purpose |
 |---|---|
-| `servan new` | Scaffold a project from the packaged template (wiki + OKF frontmatter, role agents, hooks, ledger) |
-| `servan init` | Non-destructive brownfield scaffold of an existing repo (`--dry-run` prints the plan, `--scan` adds a survey) |
-| `servan survey` | Deterministic repo inventory → `raw/survey/inventory.{md,json}` — no LLM, no network |
-| `servan sync` | Render layered TOML config → `opencode.json`, per-role `model:` lines, `STANDARDS.md`, library installs |
-| `servan standards` | List/preview house-rule stacks (`standards/<name>.toml`, `extends` merge) |
-| `servan check` | Enforce the machine-checkable standards half (forbidden literals, tooling presence) → exit 3 on findings |
-| `servan library` | Mother library of reusable agents + skills: `list · add · remove · new · import --claude` |
-| `servan status` | Task ledger (`bd`) → browsable `wiki/status.md` |
-| `servan lint` | Validate OKF frontmatter + wiki link graph (orphans, broken `supersedes`, …) |
-| `servan council` | Deterministic Delphi consensus loop over a spec; minutes → `wiki/meetings/` |
-| `servan canary` | Golden-bead regression check before swapping a role's model |
-| `servan watch` | Context-warden daemon + Prometheus `/metrics` exporter |
-| `servan cost` | Usage × prices.toml accounting, per project/role/model |
+| `servan new NAME` | Create a project from the template |
+| `servan init` | Add servan to an existing repository without changing its files |
+| `servan survey` | Take inventory of a repository |
+| `servan sync` | Render the configuration into the project |
+| `servan standards` | List the house rules and preview how they merge |
+| `servan library` | Manage reusable agents and skills, including Claude Code skills |
+| `servan status` | Publish the task ledger as a wiki page or JSON |
+| `servan lint` | Check the wiki's frontmatter and links |
+| `servan check` | Enforce forbidden literals, lockfile and linter config |
+| `servan council SPEC` | Put a contested spec to a vote |
+| `servan canary ROLE MODEL` | Compare a model with the current one on golden tasks |
+| `servan watch` | Guard context budgets and export Prometheus metrics |
+| `servan cost` | Price the project's token usage per role and model |
 
-Skills need no new format: OpenCode reads `.opencode/skills/`, `.claude/skills/`,
-`~/.claude/skills/` (and more), so third-party Claude Code skills work unmodified —
-`servan library import --claude <path>` copies one into your library as-is.
+Each failure has its own [exit code](docs/architecture.md#exit-codes), so the commands work in git
+hooks and CI.
 
-## Config layers (`~/.config/servan/`)
+## Design decisions
 
-identity `secrets.env` · transport `providers.toml` · inventory `models.toml` ·
-policy `profiles.toml` · instance `<repo>/.servan.toml` · economics `prices.toml` (optional)
-· standards `standards/<name>.toml`
-(opt-in per project) · library `library/` (reusable agents + skills) — split by *why it changes*.
-Examples in `examples/config/`, `examples/standards/`, `examples/library/`.
+The reasoning behind the design is in short decision pages. These are a good place to start:
 
-## Scenarios
+- [Keep the deterministic parts out of the model](wiki/decisions/deterministic-shell.md)
+- [Vote on contested specs, with lanes and a limit](wiki/decisions/council-with-lanes.md)
+- [Collect facts before asking a model](wiki/decisions/facts-before-judgment.md)
+- [The warden acts only when it is certain](wiki/decisions/warden-acts-when-certain.md)
+- [Check external tools against the real thing](wiki/decisions/verify-external-tools.md), with the
+  bugs that only showed up that way
 
-**"I have an idea" (greenfield)** — scaffold, get interviewed, approve the plan, click go:
+All of them are listed in the [wiki index](wiki/index.md). The structure of the code is described
+in [architecture](docs/architecture.md), and the TOML files in
+[configuration](docs/configuration.md).
 
-```bash
-servan new myapp && cd myapp
-# edit .servan.toml: standards = ["base", "python"], maybe [team] skills = ["react-quality"]
-servan sync          # generates STANDARDS.md + installs library items
-opencode             # 1. @product interviews you (≤2 bounded rounds, defaults recorded
-                     #    as `assumed:`) and writes wiki/vision.md + wiki/roadmap.md +
-                     #    the epic/feature backlog in bd
-                     # 2. you review wiki/roadmap.md — the planning gate
-                     # 3. give the orchestrator the standing order; the team runs the
-                     #    backlog bead by bead
-```
-
-**"Extend my existing repo — and leave no trace" (brownfield, reversible)** — adoption is
-non-destructive (existing files are never overwritten) and fully removable:
+## Development
 
 ```bash
-cd existing-repo
-servan init --scan --dry-run   # read the plan; nothing is written
-servan init --scan             # only-missing template files + raw/survey/inventory.md
-servan sync && opencode        # @surveyor analyses the inventory, @product interviews, ...
-```
-
-Everything servan adds lives in well-known paths: `AGENTS.servan.md`, `.servan.toml`,
-`.githooks/`, `.opencode/`, `tools/`, `wiki/`, `specs/`, `raw/`, `STANDARDS.md`,
-`opencode.json`, `.servan/`, `.beads/`, plus one marked block in `.gitignore`
-(`# --- servan ---`). To remove every trace: delete those paths, delete the marked block,
-`git config --unset core.hooksPath`. Your original files were never touched.
-
-Full walkthroughs: `docs/IMPLEMENTATION-MANUAL-v05.md` §5.
-
-## How it works
-
-You talk to **one** agent; the team never talks to itself — every exchange is
-orchestrator → subagent → one distilled result.
-
-| Role | Job |
-|---|---|
-| **orchestrator** | The primary agent you drive; dispatches one bead at a time |
-| **product** | Interviews you, owns `wiki/vision.md` + `wiki/roadmap.md` + the backlog |
-| **architect** | Technical decomposition, one feature at a time, just-in-time |
-| **engineer / tester / reviewer / data** | Implement · test-first · review · data work |
-| **designer / researcher** | Design specs from `raw/design/` · web/document research |
-| **librarian** | The only wiki writer: ingests results into OKF-linted pages |
-| **surveyor** | Read-only brownfield analyst (`raw/survey/analysis.md`) |
-
-The loop around them is deterministic and file-backed: tasks live in **bd** (ready queue =
-execution order), durable knowledge lives in the **wiki** (OKF frontmatter, `servan lint`),
-house rules in generated **STANDARDS.md** (`servan check` enforces the machine half),
-contested designs go to a **council** vote with preserved dissent, model swaps must pass a
-golden-bead **canary**, and `servan watch`/`cost` observe it all.
-
-## Where you interact
-
-| Moment | What happens |
-|---|---|
-| Planning interview | `@product` asks only decision-changing questions (≤7, then ≤4) |
-| Planning gate | You review `wiki/roadmap.md` + `bd list`, then say go |
-| Standing order | You hand the orchestrator the autonomous-loop rules once |
-| Council escalation | A deadlocked contested spec exits 4 with one question for you |
-| Canary verdict | You approve or reject a model swap from the pass-rate table |
-| Quality gates | `lint`/`check`/`sync --check` exit 3 — you fix and re-run |
-| Git | Agents commit on feature branches; **only you ever push** |
-
-## Quickstart
-
-```bash
-uv sync && uv run servan --help
+uv sync
 uv run pytest -q
+uv run ruff check
+uv run mypy
 ```
 
-## Status
+CI runs the same checks on Linux, Windows and macOS. The tests use git but need no network, no
+model and neither `bd` nor `opencode`.
 
-v0.5.0 released (backlog S-01…S-24 complete). Roadmap in `dev/BACKLOG.md`; architecture in
-`dev/DESIGN.md`; background research in `docs/` (report + setup manual). MIT.
+The repository uses its own tools: `servan lint` checks the [wiki](wiki/index.md), and tasks are
+tracked in Beads. It is set up for [Claude Code](https://claude.com/claude-code), with the working
+rules in [CLAUDE.md](CLAUDE.md) and a project skill that takes a task from claim to commit.
+
+Current limits are listed at the [end of the architecture page](docs/architecture.md#known-limits).
+
+## License
+
+[MIT](LICENSE)

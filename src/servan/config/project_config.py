@@ -1,4 +1,4 @@
-"""ProjectConfig — instance layer (<repo>/.servan.toml)."""
+"""`.servan.toml` in a project root."""
 from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict

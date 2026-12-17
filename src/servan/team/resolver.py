@@ -1,9 +1,9 @@
-"""TeamResolver — profile + project overrides -> {role: ResolvedModel}."""
+"""Maps each role to a concrete model."""
 from __future__ import annotations
 
-from ..config.errors import ConfigError
 from ..config.global_config import GlobalConfig
 from ..config.project_config import ProjectConfig
+from ..errors import ConfigError
 from ..logging_setup import get_logger
 from .resolved_model import ResolvedModel
 
@@ -21,7 +21,7 @@ class TeamResolver:
             roles: dict[str, str] = dict(self._config.profiles[project.profile])
         except KeyError as exc:
             raise ConfigError(
-                f"unknown profile '{project.profile}' — defined: {sorted(self._config.profiles)}"
+                f"unknown profile '{project.profile}', defined: {sorted(self._config.profiles)}"
             ) from exc
         roles.update(project.roles)
 
@@ -36,7 +36,7 @@ class TeamResolver:
         for name in project.team.extra_agents:
             if name not in team:
                 raise ConfigError(
-                    f"extra agent '{name}' has no model — add to .servan.toml: "
+                    f"extra agent '{name}' has no model; add to .servan.toml: "
                     f"[roles] {name} = \"<alias>\"")
         _log.info("resolved team for profile '%s': %d roles", project.profile, len(team))
         return team

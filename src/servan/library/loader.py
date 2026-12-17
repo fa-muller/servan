@@ -1,14 +1,11 @@
-"""LibraryLoader — enumerates the mother library (~/.config/servan/library/)."""
+"""Finds the reusable agents and skills in ~/.config/servan/library."""
 from __future__ import annotations
 
 import os
 import pathlib
 
-from ..config.errors import ConfigError
 from ..config.loader import ConfigLoader
-from ..logging_setup import get_logger
-
-_log = get_logger("library.loader")
+from ..errors import ConfigError
 
 
 class LibraryLoader:
@@ -22,28 +19,20 @@ class LibraryLoader:
         return self._dir
 
     def agents(self) -> dict[str, pathlib.Path]:
-        folder = self._dir / "agents"
-        if not folder.is_dir():
-            return {}
-        return {path.stem: path for path in sorted(folder.glob("*.md"))}
+        return {path.stem: path for path in sorted((self._dir / "agents").glob("*.md"))}
 
     def skills(self) -> dict[str, pathlib.Path]:
-        folder = self._dir / "skills"
-        if not folder.is_dir():
-            return {}
-        return {path.name: path / "SKILL.md" for path in sorted(folder.iterdir())
-                if (path / "SKILL.md").is_file()}
+        return {path.parent.name: path
+                for path in sorted((self._dir / "skills").glob("*/SKILL.md"))}
 
     def agent_source(self, name: str) -> str:
-        agents = self.agents()
-        if name not in agents:
-            raise ConfigError(f"unknown library agent '{name}' — available: "
-                              f"{', '.join(agents) or 'none'} ({self._dir / 'agents'})")
-        return agents[name].read_text(encoding="utf-8")
+        return self._find("agent", name, self.agents()).read_text(encoding="utf-8")
 
     def skill_source_dir(self, name: str) -> pathlib.Path:
-        skills = self.skills()
-        if name not in skills:
-            raise ConfigError(f"unknown library skill '{name}' — available: "
-                              f"{', '.join(skills) or 'none'} ({self._dir / 'skills'})")
-        return skills[name].parent
+        return self._find("skill", name, self.skills()).parent
+
+    def _find(self, kind: str, name: str, items: dict[str, pathlib.Path]) -> pathlib.Path:
+        if name not in items:
+            raise ConfigError(f"unknown library {kind} '{name}', available: "
+                              f"{', '.join(items) or 'none'} ({self._dir / f'{kind}s'})")
+        return items[name]

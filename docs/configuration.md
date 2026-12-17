@@ -1,0 +1,98 @@
+# Configuration
+
+Settings are split across files by what makes them change. A new API key, a new model and a
+project that needs a stronger reviewer are three edits in three places.
+
+| File | Holds | Changes when |
+|---|---|---|
+| `~/.config/servan/providers.toml` | endpoints and the names of API key variables | you add a provider |
+| `~/.config/servan/models.toml` | aliases such as `local/coder` | a better model comes out |
+| `~/.config/servan/profiles.toml` | which role uses which alias, council and warden limits | you rebalance the team |
+| `~/.config/servan/prices.toml` (optional) | USD per million tokens | prices change |
+| `~/.config/servan/standards/*.toml` (optional) | house rules | your conventions change |
+| `~/.config/servan/library/` (optional) | reusable agents and skills | you build a new one |
+| `.servan.toml` in the project | profile, role overrides, standards, library items | the project needs it |
+
+`$SERVAN_CONFIG_DIR` or `--config-dir` moves the global folder, `$SERVAN_LIBRARY_DIR` the
+library. Files carry `schema = 1`, unknown keys are errors, and references between files are
+checked before any command acts.
+
+API keys stay in environment variables. `providers.toml` names the variable, and the generated
+`opencode.json` refers to it as `{env:NAME}`.
+
+## A project
+
+```toml
+profile = "local-36gb"
+standards = ["base", "python"]
+
+[roles]                        # overrides for this project
+reviewer = "api/opus"
+math-sme = "local/reasoner"
+
+[team]
+extra_agents = ["math-sme"]    # from the library; needs an entry in [roles]
+skills = ["react-quality"]
+
+[council]
+enabled = true
+```
+
+## Warden and council
+
+```toml
+[council]
+max_cycles = 2
+voters = ["engineer", "tester", "reviewer", "librarian"]
+
+[warden]
+soft = 0.70    # ask for a progress note
+hard = 0.85    # replace the session
+```
+
+Both tables belong in `profiles.toml`. The warden ignores models without a `ctx` in
+`models.toml`. The council also needs an `architect` role, and uses the `boss` role for the
+final question if the profile has one, otherwise the `orchestrator`.
+
+## Standards
+
+```toml
+schema = 1
+name = "python"
+extends = ["base"]
+
+[testing]
+style = "tests-first"
+rules = ["Fixtures live in conftest.py."]
+
+[tooling]
+linter = "ruff"
+lockfile = "uv.lock"
+
+[forbidden]
+literals = ["print("]
+include = ["*.py"]
+exclude_paths = ["src/*/cli/*", "tests/*"]
+```
+
+Section and key names are yours to choose. When files are merged, a later value replaces an
+earlier one and lists are joined without duplicates. `sync` renders the result to
+`STANDARDS.md` for the agents. `check` enforces `[forbidden]` and `[tooling]`.
+
+Preview a merge with `servan standards show python`.
+
+## Library
+
+```
+~/.config/servan/library/
+├── agents/math-sme.md               an OpenCode agent file
+└── skills/react-quality/SKILL.md    an Agent Skills folder
+```
+
+`servan library add NAME` puts an item into `.servan.toml`, and the next `sync` copies it into
+the project. Agents get the model from the profile; skill folders are copied byte for byte.
+`.servan/library.lock.json` records the hash of each copy, so servan can tell when you have
+edited one. It then leaves your version alone unless you pass `--force`.
+
+Claude Code skills work without changes, because OpenCode reads the same format:
+`servan library import --claude path/to/skill`.

@@ -1,27 +1,44 @@
 [project]
 name = "servan"
-version = "0.5.0"
-description = "House spirit for multi-agent coding: scaffolds, syncs, and audits OpenCode+Ollama role teams"
+dynamic = ["version"]
+description = "Scaffolding, configuration and guardrails for multi-agent coding teams on OpenCode"
 readme = "README.md"
 requires-python = ">=3.12"
-license = { text = "MIT" }
+license = "MIT"
+license-files = ["LICENSE"]
+classifiers = ["Private :: Do Not Upload"]
 dependencies = ["typer>=0.12", "pydantic>=2.7", "pyyaml>=6"]
 
+[project.urls]
+Repository = "https://github.com/fablukm/servan"
+
 [project.scripts]
-servan = "servan.cli:app"
+servan = "servan.cli:run"
 
 [dependency-groups]
-dev = ["pytest>=8", "ruff>=0.6"]
+dev = ["mypy>=1.11", "pytest>=8", "ruff>=0.6", "types-pyyaml>=6"]
 
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"
 
+[tool.hatch.version]
+path = "src/servan/__init__.py"
+
 [tool.hatch.build.targets.wheel]
 packages = ["src/servan"]
 
-[tool.ruff.lint.flake8-bugbear]
-extend-immutable-calls = ["typer.Option"]
+[tool.ruff]
+line-length = 100
+
+[tool.ruff.lint]
+select = ["B", "E", "F", "I", "PL", "RUF", "SIM", "UP", "W"]
+ignore = ["PLR0913", "PLR0917", "PLR2004"]
+
+[tool.mypy]
+strict = true
+packages = ["servan"]
+mypy_path = "src"
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

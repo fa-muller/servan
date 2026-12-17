@@ -1,10 +1,20 @@
 #!/usr/bin/env bash
+# Same page as `servan status`, for machines where servan is not installed.
 set -euo pipefail
-{
-  printf -- '---\ntype: status\ntitle: Status\ntimestamp: %s\nstatus: current\n---\n\n' "$(date '+%Y-%m-%d')"
-  printf '# Status\n\n_generated %s from `.beads/` — do not edit_\n\n' "$(date '+%Y-%m-%d %H:%M')"
-  printf '## Backlog (p4)\n\n```\n';    bd list --priority 4 | head -20;     printf '```\n\n'
-  printf '## Ready\n\n```\n';           bd ready;                            printf '```\n\n'
-  printf '## In flight\n\n```\n';       bd list --status in_progress;        printf '```\n\n'
-  printf '## Recently closed\n\n```\n'; bd list --status closed | head -20;  printf '```\n'
-} > wiki/status.md
+
+section() {
+  printf '\n## %s\n\n```\n' "$1"
+  shift
+  bd "$@" --limit 20
+  printf '```\n'
+}
+
+page=$(
+  printf -- '---\ntype: status\ntitle: Status\ntimestamp: %s\nstatus: current\n---\n\n' "$(date -u '+%Y-%m-%d')"
+  printf '# Status\n\n_generated %s from `bd`, do not edit_\n' "$(date -u '+%Y-%m-%d %H:%M UTC')"
+  section 'Backlog (p4)'    list --flat --priority 4
+  section 'Ready'           ready
+  section 'In flight'       list --flat --status in_progress
+  section 'Recently closed' list --flat --status closed --sort closed
+)
+printf '%s\n' "$page" > wiki/status.md

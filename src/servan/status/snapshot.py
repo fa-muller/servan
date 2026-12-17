@@ -1,4 +1,4 @@
-"""StatusSnapshot + Section — immutable ledger views; JSON shape is the dashboard contract."""
+"""A point-in-time view of the ledger. Dashboards read the JSON form."""
 from __future__ import annotations
 
 import json
@@ -10,8 +10,8 @@ from ..ledger.base import TaskRecord
 
 @dataclass(frozen=True, slots=True)
 class Section:
-    key: str        # JSON key: backlog | ready | in_flight | closed
-    title: str      # markdown heading
+    key: str
+    title: str
     records: tuple[TaskRecord, ...]
 
 
@@ -21,7 +21,6 @@ class StatusSnapshot:
     sections: tuple[Section, ...]
 
     def to_json(self) -> str:
-        """Deterministic: stable key order, records pre-sorted by the service."""
         payload = {
             "generated": self.generated.isoformat(),
             "sections": {

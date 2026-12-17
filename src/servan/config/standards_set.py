@@ -1,4 +1,4 @@
-"""StandardsSet — one standards TOML (or a merged stack) as a validated value object."""
+"""House rules from one standards file, or from several merged together."""
 from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict
@@ -15,7 +15,7 @@ class StandardsSet(BaseModel):
     sections: dict[str, dict[str, SectionValue]] = {}
 
     def merged_over(self, base: StandardsSet) -> StandardsSet:
-        """Self on top of base: scalars later-wins; string lists concat + dedupe, first wins."""
+        """Scalars in self replace those in base; lists are appended without duplicates."""
         sections = {key: dict(values) for key, values in base.sections.items()}
         for key, values in self.sections.items():
             target = sections.setdefault(key, {})

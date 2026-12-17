@@ -11,6 +11,8 @@ librarian    = "local/reviewer"
 researcher   = "local/vision"
 data         = "local/coder"
 boss         = "local/reasoner"
+product      = "local/reasoner"
+surveyor     = "local/reasoner"
 
 [profiles.online-mixed]
 orchestrator = "api/sonnet"
@@ -23,7 +25,13 @@ librarian    = "api/haiku"
 researcher   = "api/kimi-code"
 data         = "api/glm"
 boss         = "api/opus"
+product      = "api/opus"
+surveyor     = "api/opus"
 
 [council]
 max_cycles = 2
 voters = ["engineer", "tester", "reviewer", "librarian"]
+
+[warden]
+soft = 0.70
+hard = 0.85

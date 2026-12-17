@@ -1,4 +1,4 @@
-"""LibraryLock — .servan/library.lock.json: what servan installed, with content hashes."""
+"""Records what servan installed into a project, with content hashes."""
 from __future__ import annotations
 
 import hashlib
@@ -7,7 +7,8 @@ import pathlib
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from ..config.errors import ConfigError
+from ..errors import ConfigError
+from ..files import write_text
 
 LOCK_PATH = pathlib.Path(".servan/library.lock.json")
 
@@ -17,7 +18,7 @@ def content_hash(text: str) -> str:
 
 
 def folder_hash(folder: pathlib.Path) -> str:
-    """Deterministic composite hash of a directory tree (relpaths + bytes)."""
+    """Hash of every relative path and its bytes, independent of listing order."""
     digest = hashlib.sha256()
     for path in sorted(folder.rglob("*")):
         if path.is_file():
@@ -50,13 +51,11 @@ class LibraryLock(BaseModel):
             return cls()
         try:
             return cls.model_validate_json(path.read_text(encoding="utf-8"))
-        except (ValidationError, ValueError) as exc:
+        except ValidationError as exc:
             raise ConfigError(f"invalid {path}: {exc}") from exc
 
     def save(self, root: pathlib.Path) -> None:
-        path = root / LOCK_PATH
-        path.parent.mkdir(parents=True, exist_ok=True)
         payload = {"schema": self.version,
                    "installs": {key: entry.model_dump()
                                 for key, entry in sorted(self.installs.items())}}
-        path.write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
+        write_text(root / LOCK_PATH, json.dumps(payload, indent=2) + "\n")

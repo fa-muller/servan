@@ -8,7 +8,7 @@ def test_sync_renders_and_rewrites(cfg_dir, project):
     payload = json.loads((project / "opencode.json").read_text())
     assert payload["model"] == "ollama/qwen3-coder:30b"
     assert "ollama" in payload["provider"] and "anthropic" not in payload["provider"]
-    assert payload["provider"]["ollama"]["options"]["apiKey"] == "ollama"  # literal dummy key
+    assert payload["provider"]["ollama"]["options"]["apiKey"] == "ollama"
     agent = (project / ".opencode/agent/engineer.md").read_text()
     assert "model: ollama/qwen3-coder:30b" in agent
     assert any(r.summary.startswith("engineer ->") for r in results)

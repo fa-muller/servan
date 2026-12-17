@@ -1,6 +1,11 @@
-"""CouncilEngine is deterministic and testable with a fake backend (no LLM)."""
-from servan.config import CouncilSettings
+"""The council loop with a scripted backend."""
+import threading
+
+import pytest
+
+from servan.config import ConfigError, CouncilSettings, ModelSpec, ProviderConfig
 from servan.council import CouncilEngine, Objection, Vote, VoterBackend
+from servan.team import ResolvedModel
 
 
 class _FakeBackend(VoterBackend):
@@ -29,12 +34,13 @@ class _FakeBackend(VoterBackend):
         return "boss question"
 
 
-def _team():
-    from servan.config import ModelSpec, ProviderConfig
-    from servan.team import ResolvedModel
+ROLES = ("engineer", "tester", "reviewer", "librarian", "architect")
+
+
+def _team(roles=ROLES, provider_of=lambda role: "p"):
     provider = ProviderConfig(kind="openai-compatible", base_url="http://x")
-    make = lambda a: ResolvedModel.from_spec(a, ModelSpec(provider="p", id=a), provider)
-    return {name: make(name) for name in ("engineer", "tester", "reviewer", "librarian", "architect")}
+    return {role: ResolvedModel.from_spec(
+        role, ModelSpec(provider=provider_of(role), id=role), provider) for role in roles}
 
 
 def test_consensus_first_round():
@@ -52,3 +58,34 @@ def test_deadlock_escalates_with_dissent_preserved():
     minutes = CouncilEngine(_FakeBackend(99), CouncilSettings(), _team()).run("t", "proposal")
     assert minutes.outcome == "escalated"
     assert minutes.unresolved == ("race condition",)
+
+
+@pytest.mark.parametrize("absent", ["tester", "architect"])
+def test_council_needs_every_role_it_names(absent):
+    team = _team(role for role in ROLES if role != absent)
+    with pytest.raises(ConfigError, match=f"without a model: {absent}"):
+        CouncilEngine(_FakeBackend(0), CouncilSettings(), team)
+
+
+def test_council_without_voters_is_rejected():
+    with pytest.raises(ConfigError, match="voters is empty"):
+        CouncilEngine(_FakeBackend(0), CouncilSettings(voters=()), _team())
+
+
+class _MeetingBackend(_FakeBackend):
+    """Each vote waits until a voter from every provider has started."""
+
+    def __init__(self, providers):
+        super().__init__(0)
+        self._barrier = threading.Barrier(providers, timeout=5)
+
+    def vote(self, voter, agent, lane, proposal, objection_digest):
+        self._barrier.wait()
+        return super().vote(voter, agent, lane, proposal, objection_digest)
+
+
+def test_providers_vote_in_parallel_and_minutes_keep_the_order():
+    settings = CouncilSettings(voters=("engineer", "tester", "reviewer"))
+    team = _team(provider_of=lambda role: role)
+    minutes = CouncilEngine(_MeetingBackend(3), settings, team).run("t", "proposal")
+    assert [vote.agent for vote in minutes.rounds[0].votes] == ["engineer", "tester", "reviewer"]

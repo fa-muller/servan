@@ -1,16 +1,14 @@
-"""CanaryRunner — golden-bead regression check before a model swap (S-10).
-Runs each side in a scratch git worktree; compares pass rates."""
+"""Compares two models on the project's golden beads before a swap."""
 from __future__ import annotations
 
 import pathlib
-import shutil
 import tempfile
 from dataclasses import dataclass
 
 from ..abstractions import ProcessRunner
-from ..config.errors import ConfigError
 from ..config.global_config import GlobalConfig
 from ..config.project_config import ProjectConfig
+from ..errors import ConfigError
 from ..logging_setup import get_logger
 from ..team.resolved_model import ResolvedModel
 from ..team.resolver import TeamResolver
@@ -43,37 +41,42 @@ class CanaryRunner:
         team = TeamResolver(self._config).resolve(project)
         incumbent = team.get(role)
         if incumbent is None:
-            raise ConfigError(f"role '{role}' not in profile — defined: {sorted(team)}")
+            raise ConfigError(f"role '{role}' not in the profile, defined: {sorted(team)}")
         candidate = self._resolve_alias(candidate_alias)
-        beads = self._golden_beads(root)
-        incumbent_rate = self._pass_rate(root, beads, "incumbent", incumbent)
-        candidate_rate = self._pass_rate(root, beads, "candidate", candidate)
-        return CanaryReport(role, incumbent.alias, candidate.alias,
-                            incumbent_rate, candidate_rate)
+        beads = _golden_beads(root)
+        incumbent_rate = self._pass_rate(root, beads, incumbent)
+        if incumbent_rate == 0:
+            raise ConfigError(f"incumbent {incumbent.alias} passes none of the golden beads, so "
+                              "no candidate could regress; check tasks/golden and the logfile")
+        return CanaryReport(role, incumbent.alias, candidate.alias, incumbent_rate,
+                            self._pass_rate(root, beads, candidate))
 
     def _resolve_alias(self, alias: str) -> ResolvedModel:
         spec = self._config.models.get(alias)
         if spec is None:
-            raise ConfigError(f"unknown model alias '{alias}' — not in models.toml")
+            raise ConfigError(f"unknown model alias '{alias}', not in models.toml")
         return ResolvedModel.from_spec(alias, spec, self._config.providers[spec.provider])
 
-    @staticmethod
-    def _golden_beads(root: pathlib.Path) -> list[pathlib.Path]:
-        golden = root / "tasks" / "golden"
-        beads = sorted(golden.glob("*.md")) if golden.is_dir() else []
-        if not beads:
-            raise ConfigError(f"no golden beads at {golden} — add tasks/golden/*.md")
-        return beads
-
     def _pass_rate(self, root: pathlib.Path, beads: list[pathlib.Path],
-                   label: str, model: ResolvedModel) -> float:
-        scratch = pathlib.Path(tempfile.mkdtemp(prefix=f"servan-canary-{label}-"))
-        self._runner.run("git", "worktree", "add", "--detach", str(scratch), "HEAD", cwd=root)
-        try:
-            passed = sum(1 for bead in beads if self._trial.trial(scratch, bead, model))
-        finally:
-            # portable cleanup (git <2.17 has no `worktree remove`): delete, then prune
-            shutil.rmtree(scratch, ignore_errors=True)
-            self._runner.run("git", "worktree", "prune", "--expire", "now", cwd=root)
-        _log.info("canary %s (%s): %d/%d passed", label, model.alias, passed, len(beads))
+                   model: ResolvedModel) -> float:
+        passed = sum(self._passes(root, bead, model) for bead in beads)
+        _log.info("canary %s: %d/%d passed", model.alias, passed, len(beads))
         return passed / len(beads)
+
+    def _passes(self, root: pathlib.Path, bead: pathlib.Path, model: ResolvedModel) -> bool:
+        """Every attempt gets its own worktree, so no bead sees another's changes."""
+        try:
+            with tempfile.TemporaryDirectory(prefix="servan-canary-",
+                                             ignore_cleanup_errors=True) as scratch:
+                self._runner.run("git", "worktree", "add", "--detach", scratch, "HEAD", cwd=root)
+                return self._trial.trial(pathlib.Path(scratch), bead, model)
+        finally:
+            self._runner.run("git", "worktree", "prune", "--expire", "now", cwd=root)
+
+
+def _golden_beads(root: pathlib.Path) -> list[pathlib.Path]:
+    golden = root / "tasks" / "golden"
+    beads = sorted(golden.glob("*.md"))
+    if not beads:
+        raise ConfigError(f"no golden beads in {golden}; add at least one markdown task")
+    return beads

@@ -1,4 +1,4 @@
-"""Rule: servan extension validity WHEN present — enums, superseded-yet-linked-as-current."""
+"""Timestamps are ISO dates and nothing links to a superseded page as if it were current."""
 from __future__ import annotations
 
 from collections.abc import Sequence
