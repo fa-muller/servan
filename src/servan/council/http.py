@@ -8,9 +8,12 @@ from typing import Any
 
 from .base import CouncilError
 
+# Reasoning models think for minutes before the first byte of an answer arrives.
+PATIENCE_SECONDS = 600
+
 
 def post_json(url: str, payload: dict[str, Any],
-              headers: dict[str, str] | None = None, timeout: int = 120) -> Any:
+              headers: dict[str, str] | None = None, timeout: int = PATIENCE_SECONDS) -> Any:
     request = urllib.request.Request(
         url, data=json.dumps(payload).encode(),
         headers={"Content-Type": "application/json", **(headers or {})})

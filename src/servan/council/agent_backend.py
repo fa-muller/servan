@@ -9,6 +9,7 @@ from ..agents import AgentError, CodingAgent
 from ..logging_setup import get_logger
 from ..team.resolved_model import ResolvedModel
 from .base import CouncilError, VoterBackend, parse_vote
+from .http import PATIENCE_SECONDS
 from .prompts import Messages, boss_messages, revise_messages, vote_messages
 from .vote import Vote
 
@@ -16,7 +17,7 @@ _log = get_logger("council.agent")
 
 
 class AgentVoterBackend(VoterBackend):
-    def __init__(self, agent: CodingAgent, timeout: float = 180) -> None:
+    def __init__(self, agent: CodingAgent, timeout: float = PATIENCE_SECONDS) -> None:
         self._agent = agent
         self._timeout = timeout
 
