@@ -15,6 +15,7 @@ from servan.ledger import TaskRecord
 from servan.lint import LintEngine
 from servan.llm import LlmError, Usage
 from servan.run import ConfidentialData, RunHistory, RunService, TaskLoop, WikiRecorder, ready_tasks
+from servan.run.judge import Judge
 from servan.tasks import Task
 from servan.team import ResolvedModel
 
@@ -437,14 +438,16 @@ def test_own_check_does_not_excuse_breaking_what_worked(calc):
     assert not result.passed
 
 
-def test_check_never_runs_a_stale_version(calc):
-    """Both versions have the same size and, with the same timestamp, the same cache entry."""
-    def same_second(content):
-        def turn(cwd):
-            (cwd / "calc.py").write_text(content)
-            os.utime(cwd / "calc.py", (1_700_000_000, 1_700_000_000))
-        return turn
 
-    wrong = BOTH.replace("x / 2", "x / 3")
-    (result,) = run(calc, ScriptedEngine(same_second(wrong), same_second(BOTH)), check=PYTEST)
-    assert result.passed and result.attempts == 2
+def test_check_never_runs_a_stale_version(tmp_path):
+    """Both versions have the same size and time stamp, so Python would take the cached one."""
+    class Folder:
+        path = tmp_path
+
+    (tmp_path / "check.py").write_text("import calc\nassert calc.half(4) == 2\n")
+    judge = Judge(Folder(), SubprocessRunner(), [CHECK], 60, None, None)
+    for content, passed in (("def half(x): return x / 3\n", False),
+                            ("def half(x): return x / 2\n", True)):
+        (tmp_path / "calc.py").write_text(content)
+        os.utime(tmp_path / "calc.py", (1_700_000_000, 1_700_000_000))
+        assert judge.verdict().passed is passed
