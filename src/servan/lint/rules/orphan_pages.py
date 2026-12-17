@@ -1,4 +1,4 @@
-"""Rule: orphan pages — no inbound links (index/log/status exempt) (WARNING)."""
+"""Every page is linked from somewhere."""
 from __future__ import annotations
 
 from collections.abc import Sequence
@@ -27,5 +27,5 @@ class OrphanPagesRule(LintRule):
             if page.path.name in _EXEMPT_FILENAMES or page.page_id in inbound:
                 continue
             findings.append(Finding(self.name, page.path,
-                                    "orphan page — no inbound links", Severity.WARNING))
+                                    "orphan page, nothing links to it", Severity.WARNING))
         return findings

@@ -37,7 +37,7 @@ and permissions come from `.opencode/agent/`; this file is the shared law.
 ## Git & delivery
 - Feature branch per initiative `feat/<name>`; `main` is human-only.
 - Commits: `[<bead-id>] summary` (ids look like `bd-a1b2`), only after tests pass.
-  The pre-commit hook runs `bd sync` and refreshes `wiki/status.md`. **No agent ever pushes.**
+  The pre-commit hook exports the ledger and refreshes `wiki/status.md`. **No agent ever pushes.**
 - Librarian commits wiki separately: `[wiki] ingest <bead-id>`.
 
 ## Council (contested designs)

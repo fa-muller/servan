@@ -1,10 +1,8 @@
-"""S-18 skill library — verbatim folder copies (byte-identical round-trip, no header
-injection), lockfile provenance, [team] skills, add/remove both kinds, import --claude,
-new skill scaffold."""
+"""Installing library skills."""
 import json
-from datetime import UTC, datetime
 
 import pytest
+from fakes import FixedClock
 from typer.testing import CliRunner
 
 from servan.cli.app import app
@@ -14,12 +12,7 @@ from servan.rendering import SyncService
 
 SKILL_MD = "---\nname: react-quality\ndescription: React review checklist\n---\n# React\n"
 LINT_SH = "#!/bin/sh\nnpx biome check .\n"
-LOGO = b"\x89PNG\r\n\x1a\n\x00fake"  # binary payload: skills are not text-only
-
-
-class FakeClock:
-    def now(self):
-        return datetime(2026, 8, 8, tzinfo=UTC)
+LOGO = b"\x89PNG\r\n\x1a\n\x00fake"
 
 
 @pytest.fixture
@@ -56,38 +49,38 @@ def read_lock(root):
 
 
 def test_skill_installs_byte_identical_no_injection(cfg_dir, library_dir, skill_project):
-    SyncService(clock=FakeClock()).sync(skill_project)
+    SyncService(clock=FixedClock()).sync(skill_project)
     assert tree(skill_project / ".opencode/skills/react-quality") == \
-        tree(library_dir / "skills/react-quality")                # verbatim, incl. binary
+        tree(library_dir / "skills/react-quality")
     entry = read_lock(skill_project)["installs"]["skill:react-quality"]
-    assert entry["kind"] == "skill" and entry["date"] == "2026-08-08"
+    assert entry["kind"] == "skill" and entry["date"] == "2026-08-07"
     assert entry["source"] == "skills/react-quality" and entry["sha256"]
 
 
 def test_skill_local_edits_preserved_unless_force(cfg_dir, library_dir, skill_project):
-    SyncService(clock=FakeClock()).sync(skill_project)
+    SyncService(clock=FixedClock()).sync(skill_project)
     installed = skill_project / ".opencode/skills/react-quality/SKILL.md"
     installed.write_text("my local rewrite\n")
-    SyncService(clock=FakeClock()).sync(skill_project)
-    assert installed.read_text() == "my local rewrite\n"          # not clobbered
-    SyncService(clock=FakeClock()).sync(skill_project, force=True)
-    assert installed.read_text() == SKILL_MD                      # force restores library
+    SyncService(clock=FixedClock()).sync(skill_project)
+    assert installed.read_text() == "my local rewrite\n"
+    SyncService(clock=FixedClock()).sync(skill_project, force=True)
+    assert installed.read_text() == SKILL_MD
 
 
 def test_library_skill_update_propagates_when_untouched(cfg_dir, library_dir, skill_project):
-    SyncService(clock=FakeClock()).sync(skill_project)
+    SyncService(clock=FixedClock()).sync(skill_project)
     (library_dir / "skills/react-quality/SKILL.md").write_text(SKILL_MD + "v2\n")
     (library_dir / "skills/react-quality/scripts/lint.sh").unlink()
     (library_dir / "skills/react-quality/refs.md").write_text("refs\n")
-    SyncService(clock=FakeClock()).sync(skill_project)
+    SyncService(clock=FixedClock()).sync(skill_project)
     assert tree(skill_project / ".opencode/skills/react-quality") == \
-        tree(library_dir / "skills/react-quality")                # mirrors: added + removed
+        tree(library_dir / "skills/react-quality")
 
 
 def test_check_mode_reports_skill_drift_without_writing(cfg_dir, library_dir, skill_project):
-    SyncService(clock=FakeClock()).sync(skill_project)
+    SyncService(clock=FixedClock()).sync(skill_project)
     (library_dir / "skills/react-quality/SKILL.md").write_text(SKILL_MD + "v2\n")
-    results = SyncService(clock=FakeClock()).sync(skill_project, check=True)
+    results = SyncService(clock=FixedClock()).sync(skill_project, check=True)
     drift = [r for r in results if "react-quality" in r.path.name and r.changed]
     assert len(drift) == 1
     assert (skill_project / ".opencode/skills/react-quality/SKILL.md").read_text() == SKILL_MD
@@ -108,7 +101,7 @@ def test_add_routes_agents_and_skills(library_dir, tmp_path):
 
 
 def test_remove_skill_deletes_unmodified_install(cfg_dir, library_dir, skill_project):
-    SyncService(clock=FakeClock()).sync(skill_project)
+    SyncService(clock=FixedClock()).sync(skill_project)
     LibraryService(LibraryLoader()).remove(skill_project, "react-quality")
     assert not (skill_project / ".opencode/skills/react-quality").exists()
     assert 'skills = []' in (skill_project / ".servan.toml").read_text()
@@ -125,7 +118,7 @@ def test_import_claude_copies_folder_unchanged(library_dir, tmp_path):
     assert tree(target) == tree(source)
     with pytest.raises(ConfigError, match="already exists"):
         LibraryService(LibraryLoader()).import_claude(source)
-    with pytest.raises(ConfigError, match="no SKILL.md"):
+    with pytest.raises(ConfigError, match=r"no SKILL\.md"):
         LibraryService(LibraryLoader()).import_claude(tmp_path / "downloads")
 
 

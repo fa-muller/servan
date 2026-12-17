@@ -41,7 +41,7 @@
       "mode": "build",
       "agent": "build",
       "path": {
-        "cwd": "C:\\Users\\fablu\\ocprobe",
+        "cwd": "/home/dev/demo",
         "root": "/"
       },
       "cost": 0.003262935,

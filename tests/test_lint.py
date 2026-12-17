@@ -1,5 +1,4 @@
-"""S-07 `servan lint` — OKF conformance, link resolution, servan extension, orphans.
-Pure core: files-in -> findings-out; one CLI test for the exit-3 contract."""
+"""Wiki linting."""
 from typer.testing import CliRunner
 
 from servan.cli.app import app
@@ -35,7 +34,7 @@ def test_broken_link_target_exit3(tmp_path):
     findings = LintEngine().run(tmp_path)
     broken = [f for f in findings
               if f.rule == "link-resolution" and f.severity is Severity.ERROR]
-    assert len(broken) == 2                      # markdown ghost + typed specs/nope
+    assert len(broken) == 2
     result = CliRunner().invoke(app, ["lint", "-p", str(tmp_path)])
     assert result.exit_code == 3
     assert "link-resolution" in result.output
@@ -63,6 +62,7 @@ def test_superseded_still_linked_as_current(tmp_path):
     assert ext[0].severity is Severity.WARNING and ext[0].path == page
     assert "wiki/modules/old" in ext[0].message
 
-    page.write_text("---\ntype: module\nlinks: [{rel: supersedes, target: wiki/modules/old}]\n---\n")
+    write_page(tmp_path, "wiki/modules/new.md",
+               "type: module\nlinks: [{rel: supersedes, target: wiki/modules/old}]")
     findings = LintEngine().run(tmp_path)
     assert [f for f in findings if f.rule == "extension-validity"] == []

@@ -1,11 +1,10 @@
-"""S-08 — Ollama/OpenAI voter backends over a fake HTTP seam + the minutes writer."""
+"""Voter backends over a fake HTTP layer, and the minutes they end up in."""
 import json
-from datetime import UTC, datetime
 
 import pytest
+from fakes import FixedClock
 
 from servan.config import ModelSpec, ProviderConfig
-from servan.config.errors import ConfigError
 from servan.council import (
     CouncilError,
     MeetingMinutes,
@@ -16,6 +15,7 @@ from servan.council import (
     Vote,
     http,
 )
+from servan.errors import ConfigError
 from servan.team import ResolvedModel
 
 OLLAMA = ProviderConfig(kind="openai-compatible", base_url="http://localhost:11434/v1")
@@ -39,10 +39,10 @@ def test_ollama_vote_uses_schema_and_forces_attribution(monkeypatch):
 
     monkeypatch.setattr(http, "post_json", fake_post)
     vote = OllamaVoterBackend().vote(_model(OLLAMA), "engineer", "feasibility", "spec", None)
-    assert vote.agent == "engineer" and vote.lane == "feasibility"   # not the spoofed values
+    assert vote.agent == "engineer" and vote.lane == "feasibility"
     assert sent["url"] == "http://localhost:11434/api/chat"
     assert sent["payload"]["model"] == "model-1"
-    assert sent["payload"]["format"]["title"] == "Vote"              # Vote.json_schema()
+    assert sent["payload"]["format"]["title"] == "Vote"
     assert sent["payload"]["stream"] is False
 
 
@@ -59,7 +59,7 @@ def test_ollama_off_schema_response_fails_loud(monkeypatch):
     monkeypatch.setattr(http, "post_json",
                         lambda url, payload, headers=None, timeout=120:
                         {"message": {"content": "not json"}})
-    with pytest.raises(CouncilError, match="off-schema"):
+    with pytest.raises(CouncilError, match="does not fit the schema"):
         OllamaVoterBackend().vote(_model(OLLAMA), "engineer", "feasibility", "spec", None)
 
 
@@ -82,13 +82,8 @@ def test_openai_vote_reads_key_from_env(monkeypatch):
 
 def test_openai_missing_key_env_fails_loud(monkeypatch):
     monkeypatch.delenv("SERVAN_TEST_KEY", raising=False)
-    with pytest.raises(ConfigError, match="SERVAN_TEST_KEY"):  # config error -> exit 2
+    with pytest.raises(ConfigError, match="SERVAN_TEST_KEY"):
         OpenAICompatibleVoterBackend(API).vote(_model(API), "reviewer", "lane", "spec", None)
-
-
-class _FixedClock:
-    def now(self):
-        return datetime(2026, 8, 7, 9, 30, tzinfo=UTC)
 
 
 def test_minutes_writer(tmp_path):
@@ -100,10 +95,19 @@ def test_minutes_writer(tmp_path):
                              rounds=(RoundRecord(number=1, proposal_hash="abc123def456",
                                                  votes=(vote,)),),
                              unresolved=("race condition",))
-    path = MinutesWriter(_FixedClock()).write(tmp_path, minutes)
+    path = MinutesWriter(FixedClock()).write(tmp_path, minutes)
     assert path == tmp_path / "wiki" / "meetings" / "2026-08-07-rate-limiter.md"
-    text = path.read_text()
+    text = path.read_text(encoding="utf-8")
     assert "type: meeting" in text
     assert "proposal `abc123def456`" in text
     assert "| reviewer | correctness-security | object | yes | 0.70 |" in text
-    assert "race condition" in text and "spec §3" in text      # dissent preserved
+    assert "race condition" in text and "spec §3" in text
+
+
+def test_empty_reply_is_not_a_question(monkeypatch):
+    monkeypatch.setattr(http, "post_json",
+                        lambda url, payload, headers=None, timeout=120:
+                        {"choices": [{"message": {"content": None}}]})
+    monkeypatch.setenv("SERVAN_TEST_KEY", "sekret")
+    with pytest.raises(CouncilError, match="expected text"):
+        OpenAICompatibleVoterBackend(API).boss_question(_model(API), "topic", ("claim",))

@@ -1,10 +1,10 @@
-"""GlobalConfig — the merged, validated union of all global TOML layers."""
+"""The global TOML layers merged into one validated object."""
 from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict
 
+from ..errors import ConfigError
 from .council_settings import CouncilSettings
-from .errors import ConfigError
 from .model_spec import ModelSpec
 from .price import ModelPrice
 from .provider import ProviderConfig
@@ -22,7 +22,7 @@ class GlobalConfig(BaseModel):
     prices: dict[str, ModelPrice] = {}
 
     def cross_validate(self) -> None:
-        """Referential integrity across layers; raises ConfigError with actionable messages."""
+        """Check the references between layers, which no single file can."""
         for alias, spec in self.models.items():
             if spec.provider not in self.providers:
                 raise ConfigError(f"model '{alias}' references unknown provider '{spec.provider}'")

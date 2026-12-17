@@ -1,4 +1,4 @@
-"""ModelPrice — economics layer entry (prices.toml), USD per 1M tokens."""
+"""One entry of prices.toml, in USD per million tokens."""
 from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict, Field
