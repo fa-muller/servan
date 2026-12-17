@@ -4,7 +4,7 @@ import pathlib
 import pytest
 from typer.testing import CliRunner
 
-from servan.check import CheckService
+from servan.check import CheckService, check_tooling
 from servan.cli.app import app
 from servan.config import ConfigError, ConfigLoader
 from servan.infrastructure import SubprocessRunner
@@ -74,6 +74,14 @@ def test_tooling_presence_lockfile_and_linter_config(cfg_dir, project):
     (project / "uv.lock").write_text("lock\n")
     (project / "ruff.toml").write_text("")
     assert check(cfg_dir, project) == []
+
+
+@pytest.mark.parametrize("name", [
+    "ruff.toml", ".ruff.toml", "ruff.config.js", ".ruffrc.json", "ruff.jsonc"])
+def test_usual_linter_config_names_count(tmp_path, name):
+    assert check_tooling(tmp_path, {"linter": "ruff"}) != []
+    (tmp_path / name).write_text("")
+    assert check_tooling(tmp_path, {"linter": "ruff"}) == []
 
 
 def test_no_standards_configured_is_a_config_error(cfg_dir, project):

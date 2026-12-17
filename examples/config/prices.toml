@@ -1,16 +1,22 @@
 schema = 1
 currency = "USD"
 
-# Keys are model ALIASES from models.toml. Per 1M tokens.
+# Per million tokens, by alias from models.toml. Anthropic prices as of November 2026, the others
+# as of August 2026. Check them against the provider before you rely on the totals.
+
 [prices."api/opus"]
-input_per_m  = 5.00
-output_per_m = 25.00
-cached_per_m = 0.50          # cache-hit input price
+input_per_m  = 4.00
+output_per_m = 20.00
+cached_per_m = 0.20
 
 [prices."api/sonnet"]
-input_per_m  = 2.00          # intro until 2026-08-31, then 3.00
+input_per_m  = 2.00
 output_per_m = 10.00
-cached_per_m = 0.20
+cached_per_m = 0.10
+
+[prices."api/haiku"]         # prompts up to 100K tokens
+input_per_m  = 0.10
+output_per_m = 0.50
 
 [prices."api/glm"]
 input_per_m  = 1.40
@@ -25,8 +31,7 @@ cached_per_m = 0.19
 input_per_m  = 0.435
 output_per_m = 0.87
 
-# Shadow prices for local models: set to a cloud-equivalent to get a
-# "what local saved" panel, or 0.0 to ignore.
+# Give a local model the price of a hosted one to see what running it yourself saves.
 [prices."local/coder"]
 input_per_m  = 0.0
 output_per_m = 0.0
