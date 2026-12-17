@@ -1,7 +1,5 @@
 # servan
 
-[![CI](https://github.com/fablukm/servan/actions/workflows/ci.yml/badge.svg)](https://github.com/fablukm/servan/actions/workflows/ci.yml)
-
 servan runs coding agents under rules they cannot break. Each role has its own model and its own
 rights: a cloud model writes the application, while only a model in your own network gets to see
 customer data.
@@ -192,7 +190,7 @@ uv run ruff check
 uv run mypy
 ```
 
-CI runs the same checks on Linux; development happens on Windows. The tests need git and nothing else: no network,
+The tests need git and nothing else: no network,
 model, `bd` or `opencode`. The confidentiality tests start a local and an external model server
 and compare every byte the external one receives with the confidential values.
 
