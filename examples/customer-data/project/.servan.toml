@@ -1,0 +1,16 @@
+profile = "mixed"
+
+[run]
+check = "python -m pytest -q"
+
+[data]
+confidential = ["data/*"]
+identifying = ["customer_id", "full_name", "email", "phone"]
+
+[entitlements.data-engineer]
+confidential = true          # only possible because its model is in the local zone
+write = ["shop/customers.py"]
+
+[entitlements.engineer]
+write = ["shop/*", "tests/*"]
+deny = ["shop/customers.py"]

@@ -6,6 +6,7 @@ import pathlib
 from ..abstractions import Clock
 from ..config.loader import ConfigLoader
 from ..config.standards_loader import StandardsLoader
+from ..governance import AccessPolicy
 from ..infrastructure import SystemClock
 from ..library.loader import LibraryLoader
 from ..logging_setup import get_logger
@@ -37,6 +38,7 @@ class SyncService:
         config = self._loader.load_global()
         project = self._loader.load_project(root)
         team = TeamResolver(config).resolve(project)
+        AccessPolicy(project, team)  # a wrong clearance should surface here, not during a run
         artifacts = [artifact for renderer in self._renderers
                      for artifact in renderer.plan(team, config, project, root, force=force)]
         if not check:

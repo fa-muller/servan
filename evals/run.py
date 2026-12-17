@@ -1,11 +1,6 @@
-"""Compares servan with plain coding agents on the same model.
+"""Compares servan with plain OpenCode on the same model.
 
-    uv run python evals/run.py backlog --model opencode/deepseek-v4.1-flash-free --trials 5
-
-For a model on this machine, start its server and set MODEL_URL and MODEL_CTX:
-
-    MODEL_URL=http://host.docker.internal:8080/v1 MODEL_CTX=32768 \\
-        uv run python evals/run.py exercises --model local/gemma --arms opencode,pi,servan
+    uv run python evals/run.py exercises --model alibaba/qwen3.8-flash --trials 2
 """
 from __future__ import annotations
 
@@ -13,6 +8,7 @@ import argparse
 import ast
 import json
 import os
+import re
 import shutil
 import subprocess
 import time
@@ -20,6 +16,7 @@ from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 
 import typer
+from providers import HOSTED, load_keys
 
 ROOT = Path(__file__).resolve().parent
 CACHE = ROOT / ".cache"
@@ -27,11 +24,9 @@ RAW = ROOT / "results" / "raw"
 IMAGE = "servan-evals"
 EXERCISES = "https://github.com/Aider-AI/polyglot-benchmark"
 EXERCISES_COMMIT = "7e0611e77b54e2dea774cdc0aa00cf9f7ed6144f"
-ARMS = ("opencode", "opencode-split", "servan", "pi")
 MINUTES = {"backlog": 90, "exercises": 25}
-KEYS = ("ANTHROPIC_API_KEY", "DEEPSEEK_API_KEY", "OPENAI_API_KEY", "OPENROUTER_API_KEY",
-        "OPENCODE_API_KEY")
 INFRA_RETRIES = 2
+BACKLOG_TESTS = 93
 
 
 def build_image() -> None:
@@ -51,6 +46,7 @@ def prepare(suite: str) -> dict[str, Path]:
         shutil.copytree(ROOT / "backlog/tasks", task / "seen/tasks")
         shutil.copytree(ROOT / "backlog/hidden", task / "hidden")
         (task / "seen/check").write_text("python -m pytest -q")
+        (task / "expected").write_text(str(BACKLOG_TESTS))
         return {"splitter": task}
     source = CACHE / "polyglot"
     if not source.exists():
@@ -67,10 +63,13 @@ def exercise(source: Path, task: Path) -> Path:
     for name in files["solution"]:
         shutil.copy(source / name, project / name)
     (task / "hidden").mkdir()
+    expected = 0
     for name in files["test"]:
         text = (source / name).read_text(encoding="utf-8")
         (task / "hidden" / name).write_text(text, encoding="utf-8")
         (project / name).write_text(every_other_test(text), encoding="utf-8")
+        expected += len(re.findall(r"(?m)^\s+def test", text))
+    (task / "expected").write_text(str(expected))
     (project / ".gitignore").write_text("__pycache__/\n.pytest_cache/\n")
     docs = [source / ".docs" / name for name in
             ("introduction.md", "instructions.md", "instructions.append.md")]
@@ -101,9 +100,9 @@ def every_other_test(source: str) -> str:
 
 def docker(*args: str, minutes: float, name: str) -> bool:
     try:
-        subprocess.run(["docker", "run", "--rm", "--name", name, "--memory", "3g", "--cpus", "2",
-                        "--pids-limit", "512", *args], check=True, timeout=minutes * 60,
-                       capture_output=True)
+        subprocess.run(["docker", "run", "--rm", "--name", name, "--memory", "6g", "--cpus", "2",
+                        "--pids-limit", "512", *args],
+                       check=True, timeout=minutes * 60, capture_output=True)
     except subprocess.TimeoutExpired:
         subprocess.run(["docker", "kill", name], capture_output=True, check=False)
         return False
@@ -120,8 +119,10 @@ def trial(suite: str, name: str, task: Path, arm: str, model: str, number: int) 
         shutil.rmtree(out, ignore_errors=True)
         out.mkdir(parents=True)
         container = f"servan-eval-{suite}-{arm}-{name}-{number}"
-        keys = [arg for key in KEYS if os.environ.get(key) for arg in ("-e", key)]
-        finished = docker(*keys, "-e", "SERVAN_RUN", "-e", "MODEL_URL", "-e", "MODEL_CTX",
+        hosted = HOSTED.get(model.partition("/")[0])
+        access = (["-e", hosted.key, "-e", f"MODEL_URL={hosted.base_url}",
+                   "-e", f"MODEL_KEY={hosted.key}"] if hosted else [])
+        finished = docker(*access, "-e", "SERVAN_RUN", "-e", "SERVAN_CONTEXT",
                           "-v", f"{task / 'seen'}:/task:ro",
                           "-v", f"{out}:/out", "-v", f"{ROOT / 'arm.py'}:/arm.py:ro",
                           IMAGE, "python", "/arm.py", arm, model,
@@ -138,10 +139,11 @@ def trial(suite: str, name: str, task: Path, arm: str, model: str, number: int) 
     docker("--network", "none", "-v", f"{out}:/out", "-v", f"{task / 'hidden'}:/hidden:ro",
            "-v", f"{ROOT / 'grade.py'}:/grade.py:ro", IMAGE, "python", "/grade.py",
            minutes=12, name=f"{container}-grade")
+    expected = int((task / "expected").read_text())
     grades = out / "grade.json"
     results = json.loads(grades.read_text()) if grades.exists() else {}
     return record | {"outcome": "graded", "passed": sum(results.values()),
-                     "tests": len(results) or 1, "solved": bool(results) and all(results.values()),
+                     "tests": expected, "solved": sum(results.values()) == expected,
                      "failed": sorted(test for test, ok in results.items() if not ok)}
 
 
@@ -156,9 +158,11 @@ def main() -> None:
     parser.add_argument("--label", default="", help="separate file for an experiment")
     parser.add_argument("--no-build", action="store_true")
     args = parser.parse_args()
+    load_keys()
     arms = args.arms.split(",")
-    if "pi" in arms and args.model.startswith("opencode/") and args.model.endswith("-free"):
-        parser.error("OpenCode offers its free models to OpenCode only; pi needs a provider key")
+    hosted = HOSTED.get(args.model.partition("/")[0])
+    if hosted and not os.environ.get(hosted.key):
+        parser.error(f"{hosted.key} is not set; fill it in .env")
     if not args.no_build:
         build_image()
     tasks = prepare(args.suite)

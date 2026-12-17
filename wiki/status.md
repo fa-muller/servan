@@ -7,7 +7,7 @@ status: current
 
 # Status
 
-_generated 2026-12-17 11:17 UTC from `bd`, do not edit_
+_generated 2026-12-17 15:21 UTC from `bd`, do not edit_
 
 ## Backlog (p4)
 
@@ -17,6 +17,7 @@ _generated 2026-12-17 11:17 UTC from `bd`, do not edit_
 ## Ready
 
 ```
+servan-eit  p0  open  Measure the direct engine on hosted small models
 servan-1ak  p1  open  Evals: servan against plain OpenCode and pi
 ```
 
@@ -28,6 +29,12 @@ servan-1ak  p1  open  Evals: servan against plain OpenCode and pi
 ## Recently closed
 
 ```
+servan-wbs  p0  closed  Confidential data stays with cleared local roles
+servan-a0y  p1  closed  Keep the best state between attempts
+servan-v46  p1  closed  A record for every finished task
+servan-gzs  p0  closed  Entitlements enforced by code
+servan-ufc  p0  closed  Context packs that always fit the window
+servan-8jw  p0  closed  Direct engine: small models write code without tool calls
 servan-698  p1  closed  opencode.json does not tell OpenCode the context size
 servan-hul  p2  closed  Council cannot use providers built into OpenCode
 servan-p0p  p1  closed  Roles are ignored in headless runs
@@ -42,10 +49,4 @@ servan-rbd  p2  closed  Generated files depend on the platform encoding
 servan-6gz  p2  closed  status is slow and lists the wrong closed tasks
 servan-06l  p2  closed  survey crashes on deleted files and broken manifests
 servan-2dy  p1  closed  servan new leaves the status hook disabled
-servan-bjm  p1  closed  council reports consensus with zero voters
-servan-p74  p0  closed  canary passes when nothing ran
-servan-0zm  p1  closed  sync leaves partial writes on config errors
-servan-hgq  p1  closed  Prometheus series overwrite each other
-servan-8h7  p1  closed  Warden floods the bead and respawns without context
-servan-9b6  p0  closed  Warden acts on idle and stored sessions
 ```
