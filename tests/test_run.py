@@ -1,5 +1,6 @@
 """The loop that works on tasks, with real git and a scripted agent."""
 import json
+import os
 import sys
 
 import pytest
@@ -434,3 +435,16 @@ def test_own_check_does_not_excuse_breaking_what_worked(calc):
     broken = write("calc.py", "def triple(x): return x * 3\n")
     (result,) = run(calc, ScriptedEngine(broken), attempts=1, check=project_check, tasks=[task])
     assert not result.passed
+
+
+def test_check_never_runs_a_stale_version(calc):
+    """Both versions have the same size and, with the same timestamp, the same cache entry."""
+    def same_second(content):
+        def turn(cwd):
+            (cwd / "calc.py").write_text(content)
+            os.utime(cwd / "calc.py", (1_700_000_000, 1_700_000_000))
+        return turn
+
+    wrong = BOTH.replace("x / 2", "x / 3")
+    (result,) = run(calc, ScriptedEngine(same_second(wrong), same_second(BOTH)), check=PYTEST)
+    assert result.passed and result.attempts == 2
