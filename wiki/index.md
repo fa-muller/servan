@@ -15,6 +15,7 @@ status: current
 ## Decisions
 
 - [Keep the deterministic parts out of the model](decisions/deterministic-shell.md)
+- [A command decides when a task is done](decisions/code-decides-done.md)
 - [Split configuration by reason to change](decisions/layered-config.md)
 - [One role talks to the human about scope](decisions/product-interviews-the-human.md)
 - [Copy library items and remember their hash](decisions/library-copies.md)

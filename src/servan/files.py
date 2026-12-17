@@ -2,13 +2,27 @@
 from __future__ import annotations
 
 import os
-from pathlib import Path
+import re
+from pathlib import Path, PurePosixPath
 
 from .abstractions import ProcessRunner
 from .errors import ProcessError
 
 SKIP_DIRS = frozenset({".git", ".venv", "node_modules", "__pycache__",
                        ".pytest_cache", ".ruff_cache", "dist", "build"})
+
+_TEST_FILE = re.compile(r"(test_.+|.+(_test\.(py|go)|\.(test|spec)\.(ts|tsx|js|jsx)))$")
+_TEST_FOLDERS = {"tests", "test", "__tests__"}
+
+
+def is_test_file(rel: str) -> bool:
+    """By name: what a test runner would collect."""
+    return _TEST_FILE.match(PurePosixPath(rel).name) is not None
+
+
+def is_test_path(rel: str) -> bool:
+    """Test files and everything beside them, such as fixtures and conftest.py."""
+    return is_test_file(rel) or bool(_TEST_FOLDERS & set(PurePosixPath(rel).parts[:-1]))
 
 
 def write_text(path: Path, text: str) -> None:

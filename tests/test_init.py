@@ -21,7 +21,7 @@ class FakeGit:
         self.calls = []
         self.hooks_path = hooks_path
 
-    def run(self, *argv, cwd=None):
+    def run(self, *argv, cwd=None, **_):
         self.calls.append(argv)
         match argv:
             case ("git", "config", "core.hooksPath"):

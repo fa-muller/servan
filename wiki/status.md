@@ -7,7 +7,7 @@ status: current
 
 # Status
 
-_generated 2026-12-17 10:02 UTC from `bd`, do not edit_
+_generated 2026-12-17 11:17 UTC from `bd`, do not edit_
 
 ## Backlog (p4)
 
@@ -17,6 +17,7 @@ _generated 2026-12-17 10:02 UTC from `bd`, do not edit_
 ## Ready
 
 ```
+servan-1ak  p1  open  Evals: servan against plain OpenCode and pi
 ```
 
 ## In flight
@@ -27,6 +28,10 @@ _generated 2026-12-17 10:02 UTC from `bd`, do not edit_
 ## Recently closed
 
 ```
+servan-698  p1  closed  opencode.json does not tell OpenCode the context size
+servan-hul  p2  closed  Council cannot use providers built into OpenCode
+servan-p0p  p1  closed  Roles are ignored in headless runs
+servan-ufm  p1  closed  servan run: drive tasks from red tests to a green commit
 servan-m0z  p2  closed  check does not recognise eslint or biome config
 servan-tlz  p1  closed  init --scan surveys servan's own scaffold
 servan-li2  p1  closed  Set the repo up for Claude Code

@@ -6,7 +6,7 @@ import pytest
 from typer.testing import CliRunner
 
 from servan import __version__
-from servan.cli import run
+from servan.cli import entry_point
 from servan.cli.app import app
 
 runner = CliRunner()
@@ -62,7 +62,7 @@ def test_unexpected_error_exits_1(monkeypatch, capsys):
 
     monkeypatch.setattr(importlib.import_module("servan.cli.app"), "app", boom)
     with pytest.raises(SystemExit) as stop:
-        run()
+        entry_point()
     assert stop.value.code == 1
     assert "unexpected error" in capsys.readouterr().err
 

@@ -1,21 +1,25 @@
 """The command line. This module builds the object graphs and owns all console output."""
 from __future__ import annotations
 
+import itertools
 import pathlib
 import urllib.parse
+from collections.abc import Iterator
 from typing import Annotated, Any
 
 import typer
 import typer.core
 
 from .. import __version__
-from ..canary import CanaryRunner, OpenCodeTrial
+from ..agents import OpenCodeAgent
+from ..canary import AgentTrial, CanaryRunner
 from ..check import CheckService
 from ..config.council_settings import CouncilSettings
 from ..config.loader import ConfigLoader
 from ..config.provider import ProviderConfig, ProviderKind
 from ..config.standards_loader import StandardsLoader
 from ..council import (
+    AgentVoterBackend,
     CouncilEngine,
     DispatchVoterBackend,
     MinutesWriter,
@@ -41,6 +45,7 @@ from ..observability import (
 )
 from ..rendering import SyncService
 from ..rendering.standards_renderer import render_standards_md
+from ..run import RunHistory, RunService, Task, TaskLoop, find_task, ready_tasks
 from ..scaffold import InitService, PackagedTemplateSource, ScaffoldService
 from ..status import StatusService
 from ..survey import SurveyCollector
@@ -49,6 +54,7 @@ from ..team import Team, TeamResolver
 EXIT_FINDINGS = 3
 EXIT_ESCALATED = 4
 EXIT_REGRESSION = 5
+EXIT_UNFINISHED = 6
 OLLAMA_PORT = 11434
 
 _log = get_logger("cli")
@@ -76,12 +82,12 @@ app.add_typer(library_app, name="library")
 
 Project = Annotated[pathlib.Path, typer.Option("--project", "-p", help="Project root.")]
 Server = Annotated[str, typer.Option("--server", help="OpenCode server URL.")]
+NoLedger = Annotated[bool, typer.Option("--no-bd", help="Skip the Beads task ledger.")]
 HERE = pathlib.Path(".")
 LOCAL_OPENCODE = "http://localhost:4096"
 
 
-def run() -> None:
-    """Console entry point."""
+def entry_point() -> None:
     try:
         app()
     except Exception as exc:
@@ -104,8 +110,7 @@ def main(ctx: typer.Context,
 
 
 @app.command()
-def new(name: str, no_bd: Annotated[bool, typer.Option(
-        "--no-bd", help="Skip the Beads task ledger.")] = False) -> None:
+def new(name: str, no_bd: NoLedger = False) -> None:
     """Create a project from the template."""
     service = ScaffoldService(PackagedTemplateSource(), SubprocessRunner())
     typer.echo(f"created {service.create(pathlib.Path(name), with_ledger=not no_bd)}")
@@ -114,6 +119,7 @@ def new(name: str, no_bd: Annotated[bool, typer.Option(
 @app.command()
 def init(project: Project = HERE,
          scan: Annotated[bool, typer.Option("--scan", help="Also run `servan survey`.")] = False,
+         no_bd: NoLedger = False,
          dry_run: Annotated[bool, typer.Option(
              "--dry-run", help="Print the plan and change nothing.")] = False) -> None:
     """Add servan to an existing git repository without changing its files."""
@@ -121,7 +127,7 @@ def init(project: Project = HERE,
     service = InitService(PackagedTemplateSource(), runner,
                           SurveyCollector(runner, SystemClock()))
     plan = service.plan if dry_run else service.apply
-    for action in plan(project, scan=scan):
+    for action in plan(project, scan=scan, with_ledger=not no_bd):
         typer.echo(action.line)
     if dry_run:
         typer.echo("(dry run, nothing written)")
@@ -243,6 +249,48 @@ def lint(project: Project = HERE) -> None:
 
 
 @app.command()
+def run(ctx: typer.Context,
+        task_id: Annotated[str | None, typer.Argument(
+            help="Task from the ledger; by default the next one that is ready.")] = None,
+        project: Project = HERE,
+        every: Annotated[bool, typer.Option(
+            "--all", help="Continue until nothing is ready.")] = False,
+        files: Annotated[list[pathlib.Path] | None, typer.Option(
+            "--file", "-f", help="Take the task from a markdown file. Repeatable.")] = None,
+        ) -> None:
+    """Have the team work on a task until its check passes. Exits 6 if one is left undone."""
+    runner = SubprocessRunner()
+    project_config = ctx.obj.load_project(project)
+    team = TeamResolver(ctx.obj.load_global()).resolve(project_config)
+    loop = TaskLoop(OpenCodeAgent(runner), runner, team, project_config.run)
+    ledger = BeadsLedger(project, runner)
+    tasks: Iterator[Task]
+    if files:
+        tasks = map(Task.from_file, map(_existing, files))
+    elif task_id:
+        tasks = iter([find_task(ledger, task_id)])
+    else:
+        tasks = ready_tasks(ledger) if every else itertools.islice(ready_tasks(ledger), 1)
+    service = RunService(loop, runner, RunHistory(project, SystemClock()))
+    results = []
+    for result in service.run(project, tasks, None if files else ledger):
+        results.append(result)
+        typer.echo(f"{result.task.id}: {result.summary} "
+                   f"({result.usage.tokens_in + result.usage.tokens_cached} tokens in, "
+                   f"{result.usage.tokens_out} out, ${result.usage.cost:.4f})")
+    if not results:
+        typer.echo("nothing is ready.")
+    if not all(result.passed for result in results):
+        raise typer.Exit(EXIT_UNFINISHED)
+
+
+def _existing(path: pathlib.Path) -> pathlib.Path:
+    if not path.is_file():
+        raise ConfigError(f"file not found: {path}")
+    return path
+
+
+@app.command()
 def status(project: Project = HERE,
            as_json: Annotated[bool, typer.Option(
                "--json", help="Print JSON and write nothing.")] = False) -> None:
@@ -257,8 +305,6 @@ def status(project: Project = HERE,
 @app.command()
 def council(ctx: typer.Context, spec: pathlib.Path, project: Project = HERE) -> None:
     """Put a contested spec to a vote. Exits 4 if a human has to decide."""
-    if not spec.is_file():
-        raise ConfigError(f"spec not found: {spec}")
     config = ctx.obj.load_global()
     project_config = ctx.obj.load_project(project)
     if not project_config.council.enabled:
@@ -267,7 +313,7 @@ def council(ctx: typer.Context, spec: pathlib.Path, project: Project = HERE) -> 
     boss = "boss" if "boss" in team else "orchestrator"
     backend = _council_backend(config.council, team, boss)
     minutes = CouncilEngine(backend, config.council, team).run(
-        topic=spec.stem, proposal=spec.read_text(encoding="utf-8"))
+        topic=spec.stem, proposal=_existing(spec).read_text(encoding="utf-8"))
     path = MinutesWriter(SystemClock()).write(project, minutes)
     typer.echo(f"{minutes.outcome}: {len(minutes.rounds)} round(s); minutes at {path}")
     if minutes.outcome == "escalated":
@@ -278,15 +324,13 @@ def council(ctx: typer.Context, spec: pathlib.Path, project: Project = HERE) -> 
 
 def _council_backend(settings: CouncilSettings, team: Team, boss: str) -> VoterBackend:
     models = [team[role] for role in (*settings.voters, "architect", boss) if role in team]
-    return DispatchVoterBackend({model.provider_name: _voter_backend(model.provider_name,
-                                                                     model.provider)
+    return DispatchVoterBackend({model.provider_name: _voter_backend(model.provider)
                                  for model in models})
 
 
-def _voter_backend(name: str, provider: ProviderConfig) -> VoterBackend:
+def _voter_backend(provider: ProviderConfig) -> VoterBackend:
     if provider.kind is ProviderKind.BUILTIN or provider.base_url is None:
-        raise ConfigError(f"provider '{name}' is builtin to OpenCode and has no URL servan could "
-                          "call; council roles need an openai-compatible provider")
+        return AgentVoterBackend(OpenCodeAgent(SubprocessRunner()))
     if urllib.parse.urlparse(provider.base_url).port == OLLAMA_PORT:
         return OllamaVoterBackend(provider.base_url.removesuffix("/v1"))
     return OpenAICompatibleVoterBackend(provider)
@@ -296,7 +340,8 @@ def _voter_backend(name: str, provider: ProviderConfig) -> VoterBackend:
 def canary(ctx: typer.Context, role: str, candidate: str, project: Project = HERE) -> None:
     """Try a model on the golden beads before giving it a role. Exits 5 if it does worse."""
     runner = SubprocessRunner()
-    service = CanaryRunner(ctx.obj.load_global(), OpenCodeTrial(runner), runner)
+    service = CanaryRunner(ctx.obj.load_global(), AgentTrial(OpenCodeAgent(runner), runner),
+                           runner)
     report = service.run(project, ctx.obj.load_project(project), role, candidate)
     typer.echo(f"canary {report.role}:")
     typer.echo("| side | model | pass rate |")
