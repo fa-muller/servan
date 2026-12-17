@@ -6,6 +6,7 @@ import os
 import urllib.error
 import urllib.request
 from collections.abc import Iterable, Mapping, Sequence
+from http import HTTPStatus
 
 from pydantic import BaseModel, JsonValue, ValidationError
 
@@ -72,6 +73,8 @@ class OpenAIChatModel(ChatModel):
                 return self._collect(response)
         except urllib.error.HTTPError as exc:
             detail = exc.read(300).decode("utf-8", "replace").strip()
+            if exc.code == HTTPStatus.BAD_REQUEST and sampling and "temperature" in detail:
+                return self.complete(messages, max_tokens)
             raise LlmError(f"{self._url} answered {exc.code}: {detail or exc.reason}") from exc
         except TimeoutError as exc:
             raise LlmError(f"no answer from {self._url} within {self._timeout:.0f}s") from exc

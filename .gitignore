@@ -9,20 +9,17 @@ dist/
 .claude/settings.local.json
 
 # Beads
+.beads/
 .dolt/
 *.db
-.beads-credential-key
-.beads/proxieddb/
 *.gate.lock*
 
 # Evals
 evals/.cache/
 evals/dist/
+evals/results/
 
 # Secrets
 .env
 .env.*
 !.env.example
-
-# Results of development tasks stay out of the reports
-evals/results/raw/*-dev.jsonl

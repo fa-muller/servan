@@ -3,3 +3,4 @@ schema = 1
 [models]
 "house/qwen"  = { provider = "house", id = "qwen3.8-flash", ctx = 32768 }
 "cloud/flash" = { provider = "deepseek", id = "deepseek-flash", ctx = 65536 }
+"cloud/opus"  = { provider = "anthropic", id = "claude-opus-5-5", ctx = 200000 }
