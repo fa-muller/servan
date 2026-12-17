@@ -59,9 +59,9 @@ $ servan run --file tasks/1-load-customers.md --file tasks/2-count-countries.md
 2-count-countries: done in 1 attempt(s); 2 test(s) that failed before pass now
 ```
 
-In this run a small local model was the data engineer. Three of its attempts had copied values from
-the customer file into the code. servan refused them, and the fifth attempt passed. DeepSeek did the
-second task without receiving the file.
+The output of `servan run` is from a test with Gemma 4 E4B, a small model on a 6 GB graphics card, as
+data engineer. Three times it tried to copy values from the customer file into the code. servan
+refused, and the fifth attempt passed. DeepSeek did the second task without receiving the file.
 
 The complete example with invented customers is in
 [examples/customer-data](examples/customer-data/README.md).
@@ -135,9 +135,23 @@ failure has its own [exit code](docs/architecture.md#exit-codes), so the command
 
 ## Evaluation
 
-<!-- results -->
+Do the rules cost quality? Both tools worked on 12 Python exercises from the
+[polyglot benchmark](https://github.com/Aider-AI/polyglot-benchmark), drawn at random, twice each, with
+`qwen3.8-flash`. They saw every second test and were graded with all of them.
 
-[The method](evals/README.md) and the raw data are in `evals/`.
+| | Solved | Hidden tests passed | Tokens read per run | Tokens written per run | List price, 24 runs |
+|---|---|---|---|---|---|
+| servan | 19 of 24 | 97% | 2,100 | 9,700 | $0.12 |
+| OpenCode | 22 of 24 | 99% | 67,200 | 3,400 | $0.11 |
+
+servan solved slightly fewer, and the difference could be chance: the 95% interval for solved tasks
+runs from 25 points fewer to equal. Four of its five misses failed the same two exercises, by one
+hidden test or by five. Its model read about 30 times less, since there is no agent loop, and wrote
+more, since every attempt sends complete files.
+
+So servan is not the better programmer. Choose it when a project has data that must stay in the house,
+or when you need evidence of what a model has seen. [The method](evals/README.md) and the raw data
+are in `evals/`.
 
 ## Design decisions
 

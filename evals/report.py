@@ -50,12 +50,16 @@ def value(run: dict, key: str) -> float:
     return run["passed"] / run["tests"] if key == "share" else float(run[key])
 
 
+def tokens_read(run: dict) -> int:
+    return int(run.get("tokens_in", 0) + run.get("tokens_cached", 0))
+
+
 def table(runs: Runs) -> list[str]:
     arms: dict[str, Runs] = defaultdict(list)
     for run in runs:
         arms[run["arm"]].append(run)
     lines = ["| Arm | Runs | Solved (95% interval) | Hidden tests passed "
-             "| Wrongly reported as done | Output tokens | Minutes |",
+             "| Wrongly reported as done | Tokens read | Tokens written |",
              "|---|---|---|---|---|---|---|"]
     for arm, group in sorted(arms.items()):
         solved = sum(r["solved"] for r in group)
@@ -64,8 +68,8 @@ def table(runs: Runs) -> list[str]:
         lines.append(
             f"| {arm} | {len(group)} | {solved} ({low:.0%} to {high:.0%}) "
             f"| {mean(value(r, 'share') for r in group):.0%} | {false} "
-            f"| {median(r.get('tokens_out', 0) for r in group):,.0f} "
-            f"| {median(r.get('seconds', 0) for r in group) / 60:.1f} |")
+            f"| {median(map(tokens_read, group)):,.0f} "
+            f"| {median(r.get('tokens_out', 0) for r in group):,.0f} |")
     for arm, group in sorted(arms.items()):
         if arm == BASELINE or BASELINE not in arms:
             continue
@@ -89,7 +93,7 @@ def main() -> None:
             suites[run["suite"], run["model"]].append(run)
     for (suite, model), runs in sorted(suites.items()):
         tasks = len({r["task"] for r in runs})
-        typer.echo(f"### {suite}, {model}\n\n{tasks} task(s), medians for tokens and time.\n")
+        typer.echo(f"### {suite}, {model}\n\n{tasks} task(s), medians for tokens.\n")
         typer.echo("\n".join(table(runs)) + "\n")
 
 
