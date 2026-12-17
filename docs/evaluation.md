@@ -1,6 +1,7 @@
-# Evals
+# Evaluation
 
-Does servan get more work done than the agent it drives, with the same model?
+Does servan do as well as a plain coding agent with the same model? The code and the raw data are in
+`evals/`.
 
 ## Arms
 
@@ -57,11 +58,10 @@ December 2026, OpenCode 1.19.6, `qwen3.8-flash` with its default reasoning. The 
 drawn at random (seed 0) from the 29 that had not been used to develop servan. Two things changed
 after watching the first few of these runs, and servan's runs were then repeated: its own project
 files no longer go into requests, and the final review became optional. The same 12 exercises had
-been run once before with another model, see "An earlier run" below.
+been run once before, with `qwen3.7-flash`. Those results were discarded, because a proxy slowed
+OpenCode down and the grader miscounted one exercise.
 
-### exercises, alibaba/qwen3.8-flash
-
-12 task(s), medians for tokens.
+**Exercises.** Tokens are medians here; the README shows averages.
 
 | Arm | Runs | Solved (95% interval) | Hidden tests passed | Wrongly reported as done | Tokens read | Tokens written |
 |---|---|---|---|---|---|---|
@@ -80,11 +80,6 @@ than about the tools.
 one with DeepSeek V4.1 Flash. There is no result for servan yet: it writes tests for each of the eight
 tasks first, which takes this model several minutes per task, and no run had finished when this was
 written.
-
-**An earlier run.** `results/raw` also has 48 runs with `qwen3.7-flash` without reasoning. They went
-through a metering proxy that slowed OpenCode down, so their times mean nothing, and a bug in the
-grader, fixed since, lost the test count of the four `paasio` runs. Servan's loop changed
-afterwards. The file is there for completeness; no claim rests on it.
 
 **Small models.** In single trials with Gemma 4 E4B (4B parameters, 6 GB graphics card) on one
 exercise, OpenCode and pi reported success and passed no hidden test, while servan passed 27 of 31.

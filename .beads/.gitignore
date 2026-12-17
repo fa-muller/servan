@@ -79,3 +79,6 @@ bd.db
 # Added by bd (missing required patterns)
 *.gate.lock*
 dolt-server-config.yaml
+
+# Interaction log, only of interest on this machine
+interactions.jsonl

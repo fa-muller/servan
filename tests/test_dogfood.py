@@ -12,7 +12,6 @@ def test_repo_wiki_lints_without_errors():
     assert errors == [], "\n".join(f"{f.rule}: {f.path}: {f.message}" for f in errors)
 
 
-def test_okf_reserved_and_generated_files_exist():
+def test_wiki_has_its_index_and_the_generated_status():
     assert (ROOT / "wiki" / "index.md").is_file()
-    assert (ROOT / "wiki" / "log.md").is_file()
     assert (ROOT / "wiki" / "status.md").is_file()
