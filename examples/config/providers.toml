@@ -2,9 +2,8 @@ schema = 1
 
 [providers.ollama]
 kind = "openai-compatible"
-base_url = "http://localhost:11434/v1"     # topology B: http://mac.tailnet:11434/v1
-api_key_env = ""
-api_key = "ollama"                          # literal dummy — the openai-compatible SDK errors without any key
+base_url = "http://localhost:11434/v1"
+api_key = "ollama"    # any value; the client insists on one
 
 [providers.anthropic]
 kind = "builtin"
@@ -24,7 +23,7 @@ api_key_env = "MOONSHOT_API_KEY"
 
 [providers.zai]
 kind = "openai-compatible"
-base_url = "https://api.z.ai/api/paas/v4"   # verify current path
+base_url = "https://api.z.ai/api/paas/v4"
 api_key_env = "ZAI_API_KEY"
 
 [providers.alibaba]

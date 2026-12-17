@@ -94,6 +94,17 @@ def test_library_source_update_propagates_when_untouched(cfg_dir, library_dir, l
     assert "New guidance." in (lib_project / ".opencode/agent/math-sme.md").read_text()
 
 
+def test_library_update_and_model_change_arrive_together(cfg_dir, library_dir, lib_project):
+    SyncService(clock=FixedClock()).sync(lib_project)
+    (library_dir / "agents/math-sme.md").write_text(MATH_SME + "\nNew guidance.\n")
+    config = lib_project / ".servan.toml"
+    config.write_text(config.read_text().replace("local/small", "local/coder"))
+    SyncService(clock=FixedClock()).sync(lib_project)
+    installed = (lib_project / ".opencode/agent/math-sme.md").read_text()
+    assert "New guidance." in installed and "model: ollama/qwen3-coder:30b" in installed
+    assert not any(a.changed for a in SyncService(clock=FixedClock()).sync(lib_project))
+
+
 def test_foreign_agent_file_is_never_adopted(cfg_dir, library_dir, lib_project):
     path = lib_project / ".opencode/agent/math-sme.md"
     path.write_text("hand-written, no lock entry\n")

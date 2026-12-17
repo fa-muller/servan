@@ -66,6 +66,8 @@ class InitService:
         actions = self.plan(root, scan=scan)
         root = root.expanduser().resolve()
         files = self._templates.read_files()
+        # Before anything is written, or the inventory would describe the scaffold.
+        report = self._survey.collect(root) if scan else None
         for action in actions:
             match action.kind, action.path:
                 case ActionKind.CREATE, rel:
@@ -77,8 +79,8 @@ class InitService:
                     self._init_ledger(root)
                 case ActionKind.GIT, _:
                     self._set_hooks_path(root, HOOKS_DIR)
-                case ActionKind.RUN, "servan survey":
-                    self._survey.write(self._survey.collect(root), root / "raw/survey")
+        if report is not None:
+            self._survey.write(report, root / "raw/survey")
         _log.info("init %s: %d actions", root, len(actions))
         return actions
 

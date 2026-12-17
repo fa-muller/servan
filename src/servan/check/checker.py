@@ -12,6 +12,8 @@ from ..errors import ConfigError
 from ..files import project_files, read_source
 from ..lint import Finding, Severity
 
+LINTER_CONFIGS = ("{}.toml", ".{}.toml", "{}.config.*", ".{}rc*", "{}.json*")
+
 
 class CheckService:
     def __init__(self, loader: ConfigLoader, runner: ProcessRunner) -> None:
@@ -54,9 +56,9 @@ def check_tooling(root: pathlib.Path, tooling: dict[str, SectionValue]) -> list[
                                 Severity.ERROR))
     linter = tooling.get("linter")
     if linter and not _linter_configured(root, str(linter)):
-        findings.append(Finding("tooling-presence", root / "pyproject.toml",
-                                f"linter '{linter}' has no config: expected {linter}.toml, "
-                                f".{linter}.toml or [tool.{linter}] in pyproject.toml",
+        findings.append(Finding("tooling-presence", root,
+                                f"linter '{linter}' has no config file and no "
+                                f"[tool.{linter}] in pyproject.toml",
                                 Severity.ERROR))
     return findings
 
@@ -72,6 +74,6 @@ def _matches(rel: str, patterns: list[str]) -> bool:
 
 
 def _linter_configured(root: pathlib.Path, linter: str) -> bool:
-    if (root / f"{linter}.toml").is_file() or (root / f".{linter}.toml").is_file():
+    if any(next(root.glob(pattern.format(linter)), None) for pattern in LINTER_CONFIGS):
         return True
     return f"[tool.{linter}" in (read_source(root / "pyproject.toml") or "")

@@ -1,5 +1,7 @@
 """Adding servan to an existing repository."""
 
+import json
+
 import pytest
 from fakes import FixedClock
 from typer.testing import CliRunner
@@ -128,5 +130,6 @@ def test_gitignore_keeps_its_line_endings(repo):
 def test_scan_also_runs_survey(repo):
     plan = service(FakeGit()).apply(repo, scan=True)
     assert (repo / "raw/survey/inventory.md").is_file()
-    assert (repo / "raw/survey/inventory.json").is_file()
+    inventory = json.loads((repo / "raw/survey/inventory.json").read_text(encoding="utf-8"))
+    assert inventory["file_tree"] == [".gitignore", "AGENTS.md", "src/app.py"]
     assert any("survey" in a.path for a in plan)

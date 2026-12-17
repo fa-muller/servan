@@ -1,0 +1,108 @@
+# Getting started
+
+## Install
+
+You need [git](https://git-scm.com), [uv](https://docs.astral.sh/uv/),
+[OpenCode](https://opencode.ai) and [Beads](https://github.com/gastownhall/beads/releases)
+(`bd`). [Ollama](https://ollama.com) is only needed for local models.
+
+```bash
+git clone https://github.com/fablukm/servan.git
+cd servan
+uv tool install .
+mkdir -p ~/.config/servan
+cp -r examples/config/*.toml examples/standards examples/library ~/.config/servan/
+```
+
+On Windows this works in Git Bash, which also runs the git hooks and the canary's checks.
+
+## Choose the models
+
+The example config has two profiles.
+
+`local-36gb` runs everything on Ollama and fits a machine with 36 GB of memory:
+
+```bash
+ollama pull qwen3.6:27b        # orchestrator, engineer, data
+ollama pull deepseek-r1:32b    # architect, product, surveyor, boss
+ollama pull glm-4.7-flash      # reviewer, librarian
+ollama pull qwen2.5-coder:7b   # tester
+ollama pull gemma3:27b         # designer, researcher
+```
+
+Start Ollama with `OLLAMA_CONTEXT_LENGTH=32768`. Its default is too small for agent work, and
+the example `models.toml` assumes this value.
+
+`online-mixed` uses hosted models. Export the keys named in `providers.toml` and set
+`profile = "online-mixed"` in the project's `.servan.toml`. For the council, point the voters,
+`architect` and `boss` at OpenAI-compatible providers.
+
+## Start a new project
+
+```bash
+servan new myapp
+cd myapp
+servan sync
+opencode
+```
+
+1. Talk to `@product`. It asks at most two rounds of questions, notes its assumptions and writes
+   `wiki/vision.md`, `wiki/roadmap.md` and the backlog.
+2. Read the roadmap and `bd list`. Nothing gets built before you agree.
+3. Tell the orchestrator to work through `bd ready`. It hands one bead at a time to the engineer,
+   tester and reviewer.
+4. Review the commits and push them yourself.
+
+## Adopt an existing repository
+
+```bash
+cd existing-repo
+servan init --scan --dry-run    # shows the plan
+servan init --scan
+servan sync
+opencode
+```
+
+`init` creates missing files only. If you already have an `AGENTS.md`, servan's version becomes
+`AGENTS.servan.md`. With `--scan` it also takes inventory of the repository. Then:
+
+1. `@surveyor` turns the inventory into an analysis and marks each claim as verified or as a
+   hypothesis.
+2. `@product` interviews you, knowing what the survey found.
+3. `@librarian` moves the verified parts into the wiki.
+
+A good first bead is a characterization test for one of the files the survey lists as most
+changed.
+
+### Undo it
+
+Delete `AGENTS.servan.md`, `.servan.toml`, `.servan/`, `.beads/`, `.githooks/`, `.opencode/`,
+`tools/wiki-status.sh`, `wiki/`, `specs/`, `raw/`, `STANDARDS.md`, `opencode.json` and the
+`.gitattributes` that servan created, as far as they were not there before. Remove the block
+under `# --- servan ---` and the Beads lines from `.gitignore`, then run
+`git config --unset core.hooksPath`. `servan init --dry-run` beforehand tells you which files
+will be new.
+
+## Keep an eye on it
+
+```bash
+servan watch            # context warden and Prometheus metrics; needs `opencode serve`
+servan cost             # usage so far, priced with prices.toml
+servan lint             # wiki links and frontmatter
+servan check            # house rules
+servan canary engineer local/new-model    # before you change a model
+```
+
+The canary needs a few golden beads: markdown files in `tasks/golden/`, each describing a small
+task that the current model solves. The optional frontmatter line `check: npm test` names the
+command that decides success; the default is `uv run pytest -q`.
+
+## When something goes wrong
+
+| Symptom | Look at |
+|---|---|
+| `missing ~/.config/servan/providers.toml` | copy the files from `examples/config` |
+| an agent stalls or sends malformed tool calls | give its role another model in `profiles.toml`, then `servan sync` |
+| the machine swaps | `ollama ps`; two large models are loaded at once |
+| `no warden actions`, though a session is nearly full | the model needs a `ctx` in `models.toml`, and one bead has to be in progress |
+| `unexpected error` | the logfile, see [exit codes](architecture.md#exit-codes) |
