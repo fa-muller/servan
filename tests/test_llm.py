@@ -82,3 +82,21 @@ def test_configuration_problems_are_named(monkeypatch):
                               api_key_env="NO_SUCH_KEY")
     with pytest.raises(ConfigError, match="NO_SUCH_KEY"):
         OpenAIChatModel(provider, "m").complete(ASK, 5)
+
+
+def test_model_that_rejects_a_temperature_is_asked_without_it(server):
+    """Claude models answer 400 to any sampling parameter."""
+    handler, provider = server
+
+    def do_post(self):
+        body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
+        self.requests.append(body)
+        rejected = "temperature" in body
+        self.send_response(400 if rejected else 200)
+        self.end_headers()
+        self.wfile.write(b"temperature is not supported" if rejected
+                         else sse(delta("ok"), delta(None, "stop")))
+
+    handler.do_POST = do_post
+    assert OpenAIChatModel(provider, "m").complete(ASK, 5, temperature=1.0).text == "ok"
+    assert ["temperature" in body for body in handler.requests] == [True, False]

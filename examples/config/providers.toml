@@ -6,6 +6,8 @@ base_url = "http://localhost:11434/v1"
 api_key = "ollama"    # any value; the client insists on one
 zone = "local"        # may be cleared for confidential data; all others are external
 
+# `builtin` means that OpenCode knows the provider. `servan run` calls models itself and needs
+# kind = "openai-compatible" with a base_url, for Anthropic "https://api.anthropic.com/v1".
 [providers.anthropic]
 kind = "builtin"
 
