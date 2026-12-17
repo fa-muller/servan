@@ -14,8 +14,6 @@ description: Work one task from the Beads ledger from claim to commit. Use when 
    `bd create` and leave it alone.
 5. Run the four checks from `CLAUDE.md`. If the change touches `bd`, `opencode` or git, also try
    the command for real in a temp directory.
-6. Update `docs/` and `CHANGELOG.md` if a user would notice the change.
-7. Close with `bd close <id> --reason "<what changed, how you checked>"`, then run
-   `bd export -o .beads/issues.jsonl` and `uv run servan status`.
-8. Commit code, docs and ledger together. The subject line says what changed; the id goes in the
-   body. Don't push.
+6. Update `README.md` if it no longer matches.
+7. Close with `bd close <id> --reason "<what changed, how you checked>"`.
+8. Commit. The subject line says what changed; the id goes in the body. Don't push.

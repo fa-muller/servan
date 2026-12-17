@@ -65,9 +65,7 @@ def test_readme_lists_every_command():
         assert f"`servan {command}" in readme, command
 
 
-@pytest.mark.parametrize("page", [
-    "README.md", "CLAUDE.md", "CHANGELOG.md",
-    *(f"docs/{path.name}" for path in (REPO / "docs").glob("*.md"))])
+@pytest.mark.parametrize("page", ["README.md", "CLAUDE.md"])
 def test_links_between_documents_resolve(page):
     path = REPO / page
     targets = re.findall(r"\]\(([^)#]+)(?:#[^)]*)?\)", path.read_text(encoding="utf-8"))
