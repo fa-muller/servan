@@ -1,5 +1,8 @@
 # servan
 
+servan lets cloud models write your code while only a local model ever sees confidential data, and it
+logs the proof.
+
 ## Why servan
 
 In Swiss folklore, a *servan* is a house spirit that keeps the household running. This *servan* is tuned to work for a long time without losing context, since context is saved in an Open Knowledge Format.
@@ -63,7 +66,7 @@ customers:
 | Architect | Claude Fable 5.2 | revises the spec until the council agrees | never |
 | Tester | Claude Opus 5.5 | votes on the spec, writes tests that fail | never |
 | Engineer | Claude Sonnet 5.5 | votes on the spec, writes the reports | never |
-| Data engineer | Qwen3.8 35B on your own server | writes the code that reads the customer export | yes |
+| Data engineer | Qwen4 35B-A3B on your own server | writes the code that reads the customer export | yes |
 
 Who uses which model is one file, and who may see what is another:
 
@@ -92,7 +95,7 @@ write = ["shop/customers.py"]
 $ servan access
 role               model                              zone      confidential files
 architect          anthropic/claude-fable-5-2         external  never sent
-data-engineer      house/qwen3.8-35b                  local     cleared
+data-engineer      house/qwen4-35b-a3b                local     cleared
 engineer           anthropic/claude-sonnet-5-5        external  never sent
 orchestrator       anthropic/claude-sonnet-5-5        external  never sent
 tester             anthropic/claude-opus-5-5          external  never sent

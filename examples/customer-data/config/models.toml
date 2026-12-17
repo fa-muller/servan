@@ -1,7 +1,7 @@
 schema = 1
 
 [models]
-"house/qwen"   = { provider = "house", id = "qwen3.8-35b", ctx = 32768 }    # the name your server uses
+"house/qwen"   = { provider = "house", id = "qwen4-35b-a3b", ctx = 32768 }    # the name your server uses
 "cloud/fable"  = { provider = "anthropic", id = "claude-fable-5-2", ctx = 200000 }
 "cloud/opus"   = { provider = "anthropic", id = "claude-opus-5-5", ctx = 200000 }
 "cloud/sonnet" = { provider = "anthropic", id = "claude-sonnet-5-5", ctx = 200000 }
