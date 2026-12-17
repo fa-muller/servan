@@ -10,5 +10,10 @@ profile = "local-36gb"
 # extra_agents = ["math-sme"]      # needs a model: [roles] math-sme = "local/reasoner"
 # skills = ["react-quality"]       # copied verbatim to .opencode/skills/react-quality/
 
+[run]                         # `servan run` works on a task until this command passes
+check = "uv run pytest -q"
+# setup = "npm ci"            # run once in the fresh worktree
+# attempts = 3
+
 [council]
 enabled = true

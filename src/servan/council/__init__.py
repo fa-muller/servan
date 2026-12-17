@@ -1,3 +1,4 @@
+from .agent_backend import AgentVoterBackend
 from .base import CouncilError, VoterBackend
 from .dispatch_backend import DispatchVoterBackend
 from .engine import LANES, CouncilEngine
@@ -7,6 +8,7 @@ from .ollama_backend import OllamaVoterBackend
 from .openai_backend import OpenAICompatibleVoterBackend
 from .vote import Objection, Vote
 
-__all__ = ["LANES", "CouncilEngine", "CouncilError", "DispatchVoterBackend", "MeetingMinutes",
-           "MinutesWriter", "Objection", "OllamaVoterBackend", "OpenAICompatibleVoterBackend",
-           "RoundRecord", "Vote", "VoterBackend"]
+__all__ = ["LANES", "AgentVoterBackend", "CouncilEngine", "CouncilError",
+           "DispatchVoterBackend", "MeetingMinutes", "MinutesWriter", "Objection",
+           "OllamaVoterBackend", "OpenAICompatibleVoterBackend", "RoundRecord", "Vote",
+           "VoterBackend"]

@@ -9,7 +9,7 @@ from pathlib import PurePosixPath
 
 from ..abstractions import Clock, ProcessRunner
 from ..errors import ProcessError
-from ..files import project_files, read_source, write_text
+from ..files import is_test_file, project_files, read_source, write_text
 from ..logging_setup import get_logger
 from .manifests import PARSERS, parse_manifest
 from .report import FileSize, GitStats, SurveyReport, render_markdown
@@ -20,7 +20,6 @@ MAX_TREE_DEPTH = 3
 TOP_CHANGED = 20
 LARGEST = 10
 _MARKERS = re.compile(r"\b(TODO|FIXME)\b")
-_TEST_FILE = re.compile(r"(^test_.+|.+(_test\.(py|go)|\.test\.(ts|tsx|js|jsx)))$")
 
 
 class SurveyCollector:
@@ -65,7 +64,7 @@ class SurveyCollector:
             manifests=manifests,
             entry_points=sorted(entry_points),
             test_dirs=_test_dirs(files),
-            test_files=sum(1 for rel in files if _TEST_FILE.match(PurePosixPath(rel).name)),
+            test_files=sum(map(is_test_file, files)),
             git=self._git_stats(root),
             todos=markers["TODO"],
             fixmes=markers["FIXME"],

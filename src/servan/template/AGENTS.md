@@ -18,8 +18,8 @@ and permissions come from `.opencode/agent/`; this file is the shared law.
 1. No agent talks to another agent. Orchestrator → subagent → one distilled result.
 2. Your entire input is your bead (goal, acceptance criteria, files-in-scope, wiki links).
    If it is insufficient, fail fast with a question in your report — do not improvise.
-3. Your entire output is: commit(s)/diff + a closing report ≤150 tokens
-   (done · verified · proposed wiki updates · surprises) via `bd close <id> --reason`.
+3. Your entire output is: the changed files + a closing report ≤150 tokens
+   (done · verified · proposed wiki updates · surprises). `servan run` commits and closes.
 4. Serialize writes: stay inside your bead's files-in-scope. Parallel reads are free.
 5. Would-be questions to other agents = wiki gaps; note them for the librarian.
 

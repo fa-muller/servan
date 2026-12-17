@@ -27,7 +27,7 @@ class BdOutput:
         self._answer = answer
         self.commands = []
 
-    def run(self, *argv, cwd=None):
+    def run(self, *argv, cwd=None, **_):
         self.commands.append(argv)
         if isinstance(self._answer, Exception):
             raise self._answer

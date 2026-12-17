@@ -13,7 +13,7 @@ dependencies = ["typer>=0.12", "pydantic>=2.7", "pyyaml>=6"]
 Repository = "https://github.com/fablukm/servan"
 
 [project.scripts]
-servan = "servan.cli:run"
+servan = "servan.cli:entry_point"
 
 [dependency-groups]
 dev = ["mypy>=1.11", "pytest>=8", "ruff>=0.6", "types-pyyaml>=6"]

@@ -36,7 +36,16 @@ skills = ["react-quality"]
 
 [council]
 enabled = true
+
+[run]
+check = "uv run pytest -q"     # has to pass for a task to count as done
+setup = "npm ci"               # optional, once per worktree
+attempts = 3
+timeout_minutes = 20           # for one agent turn
 ```
+
+Files that git ignores, such as `node_modules`, do not exist in the worktree `servan run` uses.
+Install them with `setup`.
 
 ## Warden and council
 

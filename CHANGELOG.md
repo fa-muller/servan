@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+### Added
+
+- `servan run` works on tasks until the project's check passes: scratch worktree, failing tests
+  first, protected tests, retries with the real output, commit and ledger update at the end.
+- `evals/` compares servan with plain OpenCode and pi on the same model.
+- The council can ask providers that only OpenCode can reach, such as Anthropic.
+- `init --no-bd`.
+
 Every command was checked against live versions of OpenCode (1.18.15) and Beads (1.3.4).
 
 ### Fixed
@@ -23,6 +31,10 @@ Every command was checked against live versions of OpenCode (1.18.15) and Beads 
 - `survey` stopped at deleted files, unparsable manifests and non-ASCII file names.
 - `check` did not recognise eslint and biome config files.
 - Generated files use UTF-8 and LF on every platform.
+
+- `canary ROLE` never used the role: OpenCode ignores agents with `mode: subagent` when it runs
+  without its interface. `engineer` and `tester` are now `mode: all`.
+- `opencode.json` lacked the context size of custom models, so OpenCode did not compact in time.
 
 ### Changed
 

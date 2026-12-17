@@ -20,6 +20,7 @@ does not depend on a model remembering an instruction.
 | Each project has its own copy of the model settings | Layered TOML, rendered by `sync`; `sync --check` finds drift |
 | Agents forget between sessions | A wiki with typed pages and a task ledger in git, checked by `lint` |
 | A context fills up in the middle of a task | `watch` asks for a progress note, then replaces the session and names the task to resume |
+| An agent says it is done when it is not | `run` needs a test that failed before the work and passes after it |
 | A model swap makes things worse | `canary` runs both models on known tasks in separate worktrees |
 | Nobody can settle a contested design | `council` collects independent votes, limits the rounds and hands a deadlock to you |
 | House rules exist only in prompts | `check` enforces the ones a program can check |
@@ -30,22 +31,27 @@ does not depend on a model remembering an instruction.
 ```mermaid
 flowchart LR
     you((you)) <-- "scope, approval" --> product
-    you -- "go" --> orchestrator
+    you -- "go" --> run([servan run])
     subgraph opencode [OpenCode]
         product
-        orchestrator --> architect & engineer & tester & reviewer & librarian
+        tester
+        engineer
+        librarian
     end
     product -- backlog --> beads[(Beads)]
-    beads -- "one task at a time" --> orchestrator
+    beads -- "one task at a time" --> run
+    run -- "failing tests" --> tester
+    run -- "until they pass" --> engineer
     librarian --> wiki[(wiki)]
     config[TOML layers] --> sync([servan sync]) --> opencode
     watch([servan watch]) -- "context, cost" --> opencode
     wiki --> gates([lint, check, council, canary]) -- "exit codes" --> you
 ```
 
-You plan with `product` and give the orchestrator the go-ahead. It passes one task at a time to a
-specialist and gets a short report back. Agents never talk to each other; what is worth keeping
-goes into the ledger or the wiki. Commits stay local until you push them.
+You plan with `product`. Then `servan run` takes one task at a time: a tester writes tests that
+fail, an engineer works until they pass, and servan commits the result or blocks the task. Agents
+never talk to each other; what is worth keeping goes into the ledger or the wiki. Commits stay
+local until you push them.
 
 The template ships eleven roles: product, orchestrator, architect, engineer, tester, reviewer,
 data, designer, researcher, librarian and surveyor.
@@ -109,6 +115,7 @@ and removing servan again.
 | `servan sync` | Render the configuration into the project |
 | `servan standards` | List the house rules and preview how they merge |
 | `servan library` | Manage reusable agents and skills, including Claude Code skills |
+| `servan run` | Work on the next task until its check passes, then commit it |
 | `servan status` | Publish the task ledger as a wiki page or JSON |
 | `servan lint` | Check the wiki's frontmatter and links |
 | `servan check` | Enforce forbidden literals, lockfile and linter config |
@@ -120,11 +127,18 @@ and removing servan again.
 Each failure has its own [exit code](docs/architecture.md#exit-codes), so the commands work in git
 hooks and CI.
 
+## Does it help?
+
+That depends on the model, and the repository measures it instead of claiming it. The
+[evals](evals/README.md) give servan, plain OpenCode and pi the same model and the same tasks, and
+grade them with tests the agents never see.
+
 ## Design decisions
 
 The reasoning behind the design is in short decision pages. These are a good place to start:
 
 - [Keep the deterministic parts out of the model](wiki/decisions/deterministic-shell.md)
+- [A command decides when a task is done](wiki/decisions/code-decides-done.md)
 - [Vote on contested specs, with lanes and a limit](wiki/decisions/council-with-lanes.md)
 - [Collect facts before asking a model](wiki/decisions/facts-before-judgment.md)
 - [The warden acts only when it is certain](wiki/decisions/warden-acts-when-certain.md)
