@@ -1,13 +1,20 @@
 """Exit codes, global options and `sync --check`."""
 import importlib
 import json
+import logging
+import os
+import pathlib
+import subprocess
+import sys
 
 import pytest
 from typer.testing import CliRunner
 
+import servan
 from servan import __version__
 from servan.cli import entry_point
 from servan.cli.app import app
+from servan.logging_setup import configure_logging
 
 runner = CliRunner()
 
@@ -65,6 +72,31 @@ def test_unexpected_error_exits_1(monkeypatch, capsys):
         entry_point()
     assert stop.value.code == 1
     assert "unexpected error" in capsys.readouterr().err
+
+
+def test_unknown_log_level_does_not_stop_the_command(monkeypatch, tmp_path):
+    monkeypatch.setenv("SERVAN_LOG_LEVEL", "verbose")
+    monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path))
+    monkeypatch.chdir(tmp_path)
+    logger = logging.getLogger("servan")
+    monkeypatch.setattr(logger, "handlers", [])
+    configure_logging(tmp_path)
+    assert logger.level == logging.INFO
+    for handler in logger.handlers:
+        handler.close()
+
+
+def test_reader_that_leaves_early_gets_no_traceback(tmp_path):
+    """As in `servan --help | head -3`. Windows reports the closed pipe as an invalid argument."""
+    source = str(pathlib.Path(servan.__file__).parents[1])
+    process = subprocess.Popen(
+        [sys.executable, "-c", "from servan.cli import entry_point; entry_point()", "--help"],
+        stdout=subprocess.PIPE, stderr=subprocess.PIPE, cwd=tmp_path,
+        env={**os.environ, "PYTHONPATH": source, "XDG_STATE_HOME": str(tmp_path)})
+    process.stdout.close()
+    errors = process.stderr.read().decode()
+    process.wait(timeout=60)
+    assert errors == ""
 
 
 def test_sync_does_not_write_when_any_part_of_the_config_is_wrong(cfg_dir, project):

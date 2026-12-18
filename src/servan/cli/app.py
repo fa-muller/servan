@@ -2,7 +2,9 @@
 from __future__ import annotations
 
 import itertools
+import os
 import pathlib
+import sys
 import urllib.parse
 from collections.abc import Iterator
 from typing import Annotated, Any
@@ -38,7 +40,7 @@ from ..infrastructure import SubprocessRunner, SystemClock
 from ..ledger import BeadsLedger
 from ..library import LibraryLoader, LibraryService
 from ..lint import LintEngine, Severity
-from ..logging_setup import configure_logging, get_logger
+from ..logging_setup import configure_logging, get_logger, log_file
 from ..observability import (
     ContextWarden,
     MetricsRegistry,
@@ -89,7 +91,8 @@ class _ErrorReportingGroup(typer.core.TyperGroup):
 
 app = typer.Typer(cls=_ErrorReportingGroup, no_args_is_help=True, add_completion=False,
                   invoke_without_command=True,
-                  help="Scaffolding, configuration and guardrails for multi-agent coding teams.")
+                  help="Coding agents with data governance: each role has its own model, and only "
+                       "local models see confidential data.")
 standards_app = typer.Typer(no_args_is_help=True, help="Inspect your house rules.")
 library_app = typer.Typer(no_args_is_help=True, help="Manage reusable agents and skills.")
 app.add_typer(standards_app, name="standards")
@@ -106,10 +109,25 @@ def entry_point() -> None:
     try:
         app()
     except Exception as exc:
+        if isinstance(exc, OSError) and _reader_has_left():
+            raise SystemExit(1) from None
+        # Not done yet if the error came before any command, and the traceback belongs in the file.
+        configure_logging(pathlib.Path.cwd())
         _log.exception("unexpected error")
-        typer.secho(f"servan: unexpected error: {exc!r} (details in the logfile)",
-                    fg="red", err=True)
+        typer.secho(f"servan: unexpected error: {exc!r} (details in "
+                    f"{log_file(pathlib.Path.cwd())})", fg="red", err=True)
         raise SystemExit(1) from exc
+
+
+def _reader_has_left() -> bool:
+    """Whether nobody reads the output any more, as after `servan status --json | head`."""
+    try:
+        sys.stdout.flush()
+    except OSError:
+        # The interpreter flushes once more when it exits and would complain about the same pipe.
+        os.dup2(os.open(os.devnull, os.O_WRONLY), sys.stdout.fileno())
+        return True
+    return False
 
 
 @app.callback()
