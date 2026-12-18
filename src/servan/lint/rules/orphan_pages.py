@@ -5,7 +5,8 @@ from collections.abc import Sequence
 
 from ..base import LintRule
 from ..finding import Finding, Severity
-from ..page import WikiPage, body_link_targets, resolve_link
+from ..page import WikiPage
+from .page_links import page_links
 
 _EXEMPT_FILENAMES = {"index.md", "log.md", "status.md"}
 
@@ -15,13 +16,8 @@ class OrphanPagesRule(LintRule):
 
     def check(self, pages: Sequence[WikiPage]) -> list[Finding]:
         known = {p.page_id for p in pages}
-        inbound: set[str] = set()
-        for page in pages:
-            for target in body_link_targets(page.body):
-                inbound.update(resolve_link(target, page, known))
-            if page.frontmatter is not None:
-                for link in page.frontmatter.links:
-                    inbound.update(resolve_link(link.target, page, known))
+        inbound = {page_id for page in pages for link in page_links(page, known)
+                   for page_id in link.page_ids}
         findings: list[Finding] = []
         for page in sorted(pages, key=lambda p: p.page_id):
             if page.path.name in _EXEMPT_FILENAMES or page.page_id in inbound:

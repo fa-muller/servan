@@ -29,7 +29,7 @@ class SyncService:
             OpencodeJsonRenderer(),
             AgentFrontmatterRenderer(),
             StandardsRenderer(StandardsLoader(self._loader.standards_dir)),
-            LibraryRenderer(LibraryLoader(self._loader.config_dir), clock or SystemClock()),
+            LibraryRenderer(LibraryLoader(self._loader.library_dir), clock or SystemClock()),
         )
 
     def sync(self, root: pathlib.Path, *, check: bool = False,

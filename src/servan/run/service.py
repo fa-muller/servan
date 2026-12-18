@@ -5,7 +5,8 @@ from collections.abc import Iterable, Iterator
 from pathlib import Path
 
 from ..errors import ConfigError, ServanError
-from ..ledger.base import TaskLedger, TaskRecord
+from ..ledger.base import TaskLedger
+from ..ledger.task_record import TaskRecord
 from ..tasks import Task
 from .history import RunHistory
 from .loop import TaskLoop

@@ -7,10 +7,10 @@ import re
 import shutil
 import tomllib
 
-from ..config.loader import read_utf8
 from ..errors import ConfigError
-from ..files import write_text
+from ..files import read_utf8, write_text
 from ..logging_setup import get_logger
+from .item_kind import ItemKind
 from .layout import agent_file, skill_dir
 from .loader import LibraryLoader
 from .lockfile import LibraryLock, content_hash, folder_hash
@@ -84,7 +84,7 @@ def _read(path: pathlib.Path) -> str:
     return read_utf8(path).replace("\r\n", "\n") if path.exists() else ""
 
 
-def _single_name(name: str, kind: str) -> str:
+def _single_name(name: str, kind: ItemKind) -> str:
     """Names become file and folder names, so `../x` would leave the library."""
     if name in ("", ".", "..") or {"/", "\\"} & set(name) or name != pathlib.PurePath(name).name:
         raise ConfigError(f"'{name}' cannot be the name of a library {kind}; use one word "
@@ -123,12 +123,13 @@ class LibraryService:
             raise ConfigError(f"library item '{name}' is not in [team] extra_agents or skills")
         remaining = [value for value in _team_values(path, text, key) if value != name]
         _write_team_list(path, text, key, remaining)
-        note = self._uninstall(root, name, "agent" if key == "extra_agents" else "skill")
+        kind = ItemKind.AGENT if key == "extra_agents" else ItemKind.SKILL
+        note = self._uninstall(root, name, kind)
         _log.info("removed library item '%s' from %s (%s)", name, path, note)
         return f"removed {name} from [team] {key}; {note}"
 
     def new_agent(self, name: str) -> pathlib.Path:
-        path = self._loader.library_dir / "agents" / f"{_single_name(name, 'agent')}.md"
+        path = self._loader.library_dir / "agents" / f"{_single_name(name, ItemKind.AGENT)}.md"
         if path.exists():
             raise ConfigError(f"library agent '{name}' already exists: {path}")
         write_text(path, AGENT_SKELETON.format(name=name))
@@ -136,18 +137,19 @@ class LibraryService:
         return path
 
     def new_skill(self, name: str) -> pathlib.Path:
-        path = self._loader.library_dir / "skills" / _single_name(name, "skill") / "SKILL.md"
+        folder = self._loader.library_dir / "skills" / _single_name(name, ItemKind.SKILL)
+        path = folder / "SKILL.md"
         if path.exists():
-            raise ConfigError(f"library skill '{name}' already exists: {path.parent}")
+            raise ConfigError(f"library skill '{name}' already exists: {folder}")
         write_text(path, SKILL_SKELETON.format(name=name))
-        _log.info("scaffolded library skill %s", path.parent)
+        _log.info("scaffolded library skill %s", folder)
         return path
 
     def import_claude(self, source: pathlib.Path) -> pathlib.Path:
         source = source.resolve()  # `.` has no name of its own
         if not (source / "SKILL.md").is_file():
             raise ConfigError(f"no SKILL.md in {source}, so it is not a skill folder")
-        target = self._loader.library_dir / "skills" / _single_name(source.name, "skill")
+        target = self._loader.library_dir / "skills" / _single_name(source.name, ItemKind.SKILL)
         if target.exists():
             raise ConfigError(
                 f"skill '{source.name}' already exists in the library: {target}")
@@ -157,21 +159,21 @@ class LibraryService:
         return target
 
     @staticmethod
-    def _uninstall(root: pathlib.Path, name: str, kind: str) -> str:
+    def _uninstall(root: pathlib.Path, name: str, kind: ItemKind) -> str:
         lock = LibraryLock.load(root)
         entry = lock.installs.pop(f"{kind}:{name}", None)
         if entry is None:
             return "no managed install found"
-        installed = agent_file(root, name) if kind == "agent" else skill_dir(root, name)
+        installed = agent_file(root, name) if kind is ItemKind.AGENT else skill_dir(root, name)
         where = installed.parent.relative_to(root).as_posix()
         note = "install already gone"
-        if kind == "agent" and installed.is_file():
+        if kind is ItemKind.AGENT and installed.is_file():
             if content_hash(installed.read_text(encoding="utf-8")) == entry.sha256:
                 installed.unlink()
                 note = f"deleted {where} install"
             else:
                 note = f"kept locally modified {where} copy"
-        elif kind == "skill" and installed.is_dir():
+        elif kind is ItemKind.SKILL and installed.is_dir():
             if folder_hash(installed) == entry.sha256:
                 shutil.rmtree(installed)
                 note = f"deleted {where} install"

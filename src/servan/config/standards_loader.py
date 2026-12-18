@@ -7,8 +7,8 @@ from functools import reduce
 
 from pydantic import ValidationError
 
-from ..errors import ConfigError
-from .loader import first_error, read_layer
+from ..errors import ConfigError, first_error
+from .loader import read_layer
 from .standards_set import StandardsSet
 
 

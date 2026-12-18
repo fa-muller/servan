@@ -8,6 +8,7 @@ from pydantic import BaseModel, ConfigDict
 
 from ..abstractions import Clock
 from ..config.provider import Zone
+from ..files import append_line
 
 
 class Refusal(BaseModel):
@@ -58,7 +59,5 @@ class AuditLog:
         return self._clock.now().isoformat()
 
     def _append(self, name: str, entry: BaseModel) -> None:
-        self._folder.mkdir(parents=True, exist_ok=True)
-        path = self._folder / name
-        with self._writing, path.open("a", encoding="utf-8", newline="\n") as handle:
-            handle.write(entry.model_dump_json() + "\n")
+        with self._writing:
+            append_line(self._folder / name, entry.model_dump_json())

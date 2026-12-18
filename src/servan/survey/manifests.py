@@ -5,13 +5,15 @@ import json
 import re
 import tomllib
 from collections.abc import Callable, Iterable
-from typing import Any, NamedTuple
+from dataclasses import dataclass
+from typing import Any
 
 _NAME_END = re.compile(r"[<>=!~;\[ ]")
 _GO_REQUIRE = re.compile(r"^\s*(?:require\s+)?(\S+)\s+v\S+")
 
 
-class Manifest(NamedTuple):
+@dataclass(frozen=True, slots=True)
+class Manifest:
     dependencies: list[str]
     entry_points: list[str]
 

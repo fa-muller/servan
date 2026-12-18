@@ -7,9 +7,9 @@ import pathlib
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
-from ..config.loader import first_error
-from ..errors import ConfigError
+from ..errors import ConfigError, first_error
 from ..files import write_text
+from .item_kind import ItemKind
 
 LOCK_PATH = pathlib.Path(".servan/library.lock.json")
 
@@ -44,7 +44,7 @@ def _without_crlf(content: bytes) -> bytes:
 class LockEntry(BaseModel):
     model_config = ConfigDict(extra="forbid", frozen=True)
 
-    kind: str
+    kind: ItemKind
     source: str
     date: str
     sha256: str

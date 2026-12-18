@@ -8,7 +8,8 @@ from typing import Any
 
 from pydantic import ValidationError
 
-from ..errors import ConfigError
+from ..errors import ConfigError, first_error
+from ..files import read_utf8
 from ..logging_setup import get_logger
 from .global_config import GlobalConfig
 from .project_config import ProjectConfig
@@ -36,6 +37,12 @@ class ConfigLoader:
     def standards_dir(self) -> pathlib.Path:
         return self._dir / "standards"
 
+    @property
+    def library_dir(self) -> pathlib.Path:
+        """$SERVAN_LIBRARY_DIR when it is set, so that a team can share one library."""
+        override = os.environ.get("SERVAN_LIBRARY_DIR")
+        return pathlib.Path(override) if override else self._dir / "library"
+
     def load_global(self) -> GlobalConfig:
         merged: dict[str, Any] = {}
         for layer in (*REQUIRED_LAYERS, *OPTIONAL_LAYERS):
@@ -47,7 +54,6 @@ class ConfigLoader:
             config = GlobalConfig.model_validate(merged)
         except ValidationError as exc:
             raise ConfigError(f"{self._dir}: {first_error(exc)}") from exc
-        config.cross_validate()
         _log.info("loaded %s (%d models, %d profiles)",
                   self._dir, len(config.models), len(config.profiles))
         return config
@@ -70,23 +76,6 @@ def read_layer(path: pathlib.Path) -> dict[str, Any]:
     if type(version) is not int or version != SCHEMA_VERSION:
         raise ConfigError(f"{path}: expected `schema = {SCHEMA_VERSION}`, found {version!r}")
     return data
-
-
-def first_error(exc: ValidationError) -> str:
-    error = exc.errors()[0]
-    location = ".".join(str(part) for part in error["loc"])
-    return f"invalid value at '{location}': {error['msg']}"
-
-
-def read_utf8(path: pathlib.Path) -> str:
-    """The text as it is on disk. Editors on Windows like to save as UTF-16 or with a mark."""
-    try:
-        text = path.read_bytes().decode()
-    except UnicodeDecodeError:
-        text = None
-    if text is None or text.startswith("\ufeff"):
-        raise ConfigError(f"{path} is not plain UTF-8; save it as UTF-8 without a byte order mark")
-    return text
 
 
 def _read_toml(path: pathlib.Path) -> dict[str, Any]:

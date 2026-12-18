@@ -19,8 +19,8 @@ from ..check import CheckService
 from ..config import GlobalConfig, ProjectConfig
 from ..config.council_settings import CouncilSettings
 from ..config.loader import ConfigLoader
-from ..config.project_config import EngineKind
 from ..config.provider import ProviderConfig, ProviderKind
+from ..config.run_config import EngineKind
 from ..config.standards_loader import StandardsLoader
 from ..context import ContextBuilder
 from ..council import (
@@ -38,7 +38,7 @@ from ..errors import ConfigError, ServanError
 from ..governance import AccessPolicy, AuditLog
 from ..infrastructure import SubprocessRunner, SystemClock
 from ..ledger import BeadsLedger
-from ..library import LibraryLoader, LibraryService
+from ..library import ItemKind, LibraryLoader, LibraryService
 from ..lint import LintEngine, Severity
 from ..logging_setup import configure_logging, get_logger, log_file
 from ..observability import (
@@ -203,21 +203,25 @@ def sync(ctx: typer.Context, project: Project = HERE,
 @standards_app.command("list")
 def standards_list(ctx: typer.Context) -> None:
     """List the available standards."""
-    names = StandardsLoader(ctx.obj.standards_dir).available()
+    names = _standards(ctx).available()
     typer.echo("\n".join(names) or "no standards found.")
 
 
 @standards_app.command("show")
 def standards_show(ctx: typer.Context, name: str) -> None:
     """Print a standard together with everything it extends."""
-    merged = StandardsLoader(ctx.obj.standards_dir).load(name)
+    merged = _standards(ctx).load(name)
     typer.echo(render_standards_md(merged, (name,)), nl=False)
+
+
+def _standards(ctx: typer.Context) -> StandardsLoader:
+    return StandardsLoader(ctx.obj.standards_dir)
 
 
 @library_app.command("list")
 def library_list(ctx: typer.Context, project: Project = HERE) -> None:
     """Show library items and whether this project uses them."""
-    loader = LibraryLoader(ctx.obj.config_dir)
+    loader = LibraryLoader(ctx.obj.library_dir)
     team = ctx.obj.load_project(project).team
     for kind, items, used in (("agents", loader.agents(), team.extra_agents),
                               ("skills", loader.skills(), team.skills)):
@@ -241,12 +245,10 @@ def library_remove(ctx: typer.Context, name: str, project: Project = HERE) -> No
 
 
 @library_app.command("new")
-def library_new(ctx: typer.Context, kind: str, name: str) -> None:
+def library_new(ctx: typer.Context, kind: ItemKind, name: str) -> None:
     """Start a library item: `servan library new agent|skill NAME`."""
     service = _library(ctx)
-    create = {"agent": service.new_agent, "skill": service.new_skill}.get(kind)
-    if create is None:
-        raise ConfigError(f"unknown library kind '{kind}', expected agent or skill")
+    create = service.new_agent if kind is ItemKind.AGENT else service.new_skill
     typer.echo(f"created {create(name)}")
 
 
@@ -258,13 +260,13 @@ def library_import(ctx: typer.Context, claude: Annotated[pathlib.Path, typer.Opt
 
 
 def _library(ctx: typer.Context) -> LibraryService:
-    return LibraryService(LibraryLoader(ctx.obj.config_dir))
+    return LibraryService(LibraryLoader(ctx.obj.library_dir))
 
 
 @app.command()
 def check(ctx: typer.Context, project: Project = HERE) -> None:
     """Enforce the machine-checkable standards."""
-    findings = CheckService(ctx.obj, SubprocessRunner()).check(project)
+    findings = CheckService(ctx.obj, _standards(ctx), SubprocessRunner()).check(project)
     for finding in findings:
         typer.echo(str(finding))
     if findings:
@@ -433,8 +435,9 @@ def _voter_backend(provider: ProviderConfig, policy: AccessPolicy) -> VoterBacke
 def canary(ctx: typer.Context, role: str, candidate: str, project: Project = HERE) -> None:
     """Try a model on the golden beads before giving it a role. Exits 5 if it does worse."""
     runner = SubprocessRunner()
-    service = CanaryRunner(ctx.obj.load_global(), AgentTrial(OpenCodeAgent(runner), runner),
-                           runner)
+    config = ctx.obj.load_global()
+    service = CanaryRunner(config, TeamResolver(config),
+                           AgentTrial(OpenCodeAgent(runner), runner), runner)
     report = service.run(project, ctx.obj.load_project(project), role, candidate)
     typer.echo(f"canary {report.role}:")
     typer.echo("| side | model | pass rate |")
@@ -457,7 +460,7 @@ def watch(ctx: typer.Context, project: Project = HERE, server: Server = LOCAL_OP
     daemon = WatchDaemon(OpenCodeSessionSource(server, config.models, project),
                          ContextWarden(config.warden),
                          BeadsLedger(project, SubprocessRunner()),
-                         OpenCodeSessionControl(server), registry)
+                         OpenCodeSessionControl(server), registry, SystemClock())
     if once:
         actions = daemon.poll_once()
         for action in actions:

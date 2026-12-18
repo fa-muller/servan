@@ -8,7 +8,7 @@ import pytest
 from fakes import FakeLedger, FixedClock
 
 from servan.config import ConfigError, Entitlement, ModelSpec, ProjectConfig, ProviderConfig
-from servan.config.project_config import RunConfig
+from servan.config.run_config import RunConfig
 from servan.engines import Engine, EngineReport
 from servan.governance import AccessPolicy, AuditLog, Role
 from servan.infrastructure import SubprocessRunner

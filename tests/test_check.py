@@ -43,7 +43,9 @@ def project(tmp_path):
 
 
 def check(cfg_dir, project):
-    return CheckService(ConfigLoader(cfg_dir), SubprocessRunner()).check(project)
+    service = CheckService(ConfigLoader(cfg_dir), StandardsLoader(cfg_dir / "standards"),
+                           SubprocessRunner())
+    return service.check(project)
 
 
 def test_forbidden_literal_flagged_only_outside_excludes(cfg_dir, project):
@@ -133,5 +135,6 @@ def test_cli_findings_exit_3_with_lint_report_shape(cfg_dir, project):
 
 def test_servan_repo_passes_base_plus_python():
     root = pathlib.Path(__file__).resolve().parents[1]
-    service = CheckService(ConfigLoader(root / "examples"), SubprocessRunner())
+    service = CheckService(ConfigLoader(root / "examples"),
+                           StandardsLoader(root / "examples/standards"), SubprocessRunner())
     assert service.check(root) == []

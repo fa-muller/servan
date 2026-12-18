@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import http.client
 import json
-import os
 import urllib.error
 import urllib.request
 from collections.abc import Iterable, Mapping, Sequence
@@ -14,6 +13,7 @@ from pydantic import BaseModel, JsonValue, ValidationError
 from ..config.price import ModelPrice
 from ..config.provider import ProviderConfig
 from ..errors import ConfigError
+from .auth import bearer
 from .base import ChatModel, Completion, LlmError, Message
 from .usage import Usage
 
@@ -67,7 +67,8 @@ class OpenAIChatModel(ChatModel):
     def complete(self, messages: Sequence[Message], max_tokens: int,
                  temperature: float | None = None) -> Completion:
         sampling = {} if temperature is None else {"temperature": temperature}
-        request = urllib.request.Request(self._url, headers=self._headers(), data=json.dumps({
+        headers = {"Content-Type": "application/json", **bearer(self._provider)}
+        request = urllib.request.Request(self._url, headers=headers, data=json.dumps({
             "model": self.name, "max_tokens": max_tokens, "stream": True,
             "stream_options": {"include_usage": True},
             "messages": [message.model_dump() for message in messages], **sampling,
@@ -132,13 +133,3 @@ class OpenAIChatModel(ChatModel):
         price = self._price
         cost = 0.0 if price is None else price.cost(fresh, used.completion_tokens, cached)
         return Usage(fresh, used.completion_tokens, cached, cost)
-
-    def _headers(self) -> dict[str, str]:
-        key = self._provider.api_key
-        if self._provider.api_key_env:
-            key = os.environ.get(self._provider.api_key_env, "")
-            if not key:
-                raise ConfigError(
-                    f"environment variable {self._provider.api_key_env} is not set")
-        headers = {"Content-Type": "application/json"}
-        return headers | {"Authorization": f"Bearer {key}"} if key else headers

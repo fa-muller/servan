@@ -1,11 +1,10 @@
 """Voting through any provider that speaks the OpenAI chat API."""
 from __future__ import annotations
 
-import os
 from typing import Any
 
 from ..config.provider import ProviderConfig
-from ..errors import ConfigError
+from ..llm.auth import bearer
 from ..team.resolved_model import ResolvedModel
 from . import http
 from .base import VoterBackend, parse_vote
@@ -34,14 +33,5 @@ class OpenAICompatibleVoterBackend(VoterBackend):
 
     def _chat(self, model: ResolvedModel, messages: Messages, **options: Any) -> str:
         body = http.post_json(self._url, {"model": model.model_id, "messages": messages,
-                                          **options}, headers=self._headers())
+                                          **options}, headers=bearer(self._provider))
         return http.text_at(body, "choices", 0, "message", "content")
-
-    def _headers(self) -> dict[str, str]:
-        key = self._provider.api_key
-        if self._provider.api_key_env:
-            key = os.environ.get(self._provider.api_key_env, "")
-            if not key:
-                raise ConfigError(
-                    f"environment variable {self._provider.api_key_env} is not set")
-        return {"Authorization": f"Bearer {key}"} if key else {}

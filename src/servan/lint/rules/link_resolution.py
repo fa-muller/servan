@@ -5,7 +5,8 @@ from collections.abc import Sequence
 
 from ..base import LintRule
 from ..finding import Finding, Severity
-from ..page import WikiPage, body_link_targets, resolve_link
+from ..page import WikiPage
+from .page_links import page_links
 
 
 class LinkResolutionRule(LintRule):
@@ -15,14 +16,9 @@ class LinkResolutionRule(LintRule):
         known = {p.page_id for p in pages}
         findings: list[Finding] = []
         for page in sorted(pages, key=lambda p: p.page_id):
-            for target in body_link_targets(page.body):
-                if not resolve_link(target, page, known):
+            for link in page_links(page, known):
+                if not link.page_ids:
+                    kind = "markdown link" if link.rel is None else f"typed link ({link.rel})"
                     findings.append(Finding(self.name, page.path,
-                                            f"broken markdown link: {target}", Severity.ERROR))
-            if page.frontmatter is not None:
-                for link in page.frontmatter.links:
-                    if not resolve_link(link.target, page, known):
-                        findings.append(Finding(
-                            self.name, page.path,
-                            f"broken typed link ({link.rel}): {link.target}", Severity.ERROR))
+                                            f"broken {kind}: {link.target}", Severity.ERROR))
         return findings

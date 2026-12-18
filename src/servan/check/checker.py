@@ -5,6 +5,8 @@ import fnmatch
 import pathlib
 import tomllib
 
+from pydantic import BaseModel, ValidationError
+
 from ..abstractions import ProcessRunner
 from ..config.loader import ConfigLoader
 from ..config.standards_loader import StandardsLoader
@@ -18,15 +20,17 @@ LINTER_CONFIGS = ("{}.toml", ".{}.toml", "{}.config.*", ".{}rc*", "{}.json*", "{
 
 
 class CheckService:
-    def __init__(self, loader: ConfigLoader, runner: ProcessRunner) -> None:
-        self._loader = loader
+    def __init__(self, config: ConfigLoader, standards: StandardsLoader,
+                 runner: ProcessRunner) -> None:
+        self._config = config
+        self._standards = standards
         self._runner = runner
 
     def check(self, root: pathlib.Path) -> list[Finding]:
-        names = self._loader.load_project(root).standards
+        names = self._config.load_project(root).standards
         if not names:
             raise ConfigError("no standards configured; set standards = [...] in .servan.toml")
-        sections = StandardsLoader(self._loader.standards_dir).load_all(names).sections
+        sections = self._standards.load_all(names).sections
         return (self._forbidden_literals(root, sections.get("forbidden", {}))
                 + check_tooling(root, sections.get("tooling", {})))
 
@@ -81,7 +85,13 @@ def _linter_configured(root: pathlib.Path, linter: str) -> bool:
     if any(next(root.glob(pattern.format(linter)), None) for pattern in LINTER_CONFIGS):
         return True
     try:
-        tools = tomllib.loads(read_source(root / "pyproject.toml") or "").get("tool", {})
-    except tomllib.TOMLDecodeError:
+        pyproject = _Pyproject.model_validate(
+            tomllib.loads(read_source(root / "pyproject.toml") or ""))
+    except (tomllib.TOMLDecodeError, ValidationError):
         return False
-    return isinstance(tools, dict) and linter in tools
+    return linter in pyproject.tool
+
+
+class _Pyproject(BaseModel):
+    """The one table of pyproject.toml that says which tools are configured."""
+    tool: dict[str, object] = {}

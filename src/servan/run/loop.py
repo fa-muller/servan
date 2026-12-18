@@ -9,7 +9,7 @@ from dataclasses import replace
 from pathlib import Path
 
 from ..abstractions import ProcessRunner
-from ..config.project_config import RunConfig
+from ..config.run_config import RunConfig
 from ..engines import Assignment, Engine
 from ..errors import ConfigError
 from ..governance import AccessPolicy, AuditLog, Role

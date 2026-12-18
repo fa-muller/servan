@@ -47,7 +47,7 @@ def test_examples_standards_all_load():
 
 
 def test_examples_library_seeds_are_valid():
-    loader = LibraryLoader(EXAMPLES)
+    loader = LibraryLoader(EXAMPLES / "library")
     assert "math-sme" in loader.agents()
     assert "react-quality" in loader.skills()
     source = loader.agent_source("math-sme")

@@ -1,4 +1,8 @@
-"""File helpers: one encoding and one newline style on every platform."""
+"""File helpers shared by every package.
+
+Reading and writing with one encoding and one newline style on every platform, listing the files
+of a project with or without git, and telling test files from the rest.
+"""
 from __future__ import annotations
 
 import os
@@ -6,7 +10,7 @@ import re
 from pathlib import Path, PurePosixPath
 
 from .abstractions import ProcessRunner
-from .errors import ProcessError
+from .errors import ConfigError, ProcessError
 
 SKIP_DIRS = frozenset({".git", ".venv", "node_modules", "__pycache__",
                        ".pytest_cache", ".ruff_cache", "dist", "build"})
@@ -30,12 +34,30 @@ def write_text(path: Path, text: str) -> None:
     path.write_text(text, encoding="utf-8", newline="\n")
 
 
+def append_line(path: Path, line: str) -> None:
+    """One more line at the end of a log, which is created with its folder when it is the first."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with path.open("a", encoding="utf-8", newline="\n") as handle:
+        handle.write(line + "\n")
+
+
 def read_source(path: Path) -> str | None:
     """File content, or None when it is binary or unreadable."""
     try:
         return path.read_text(encoding="utf-8")
     except (UnicodeDecodeError, OSError):
         return None
+
+
+def read_utf8(path: Path) -> str:
+    """The text as it is on disk. Editors on Windows like to save as UTF-16 or with a mark."""
+    try:
+        text = path.read_bytes().decode()
+    except UnicodeDecodeError:
+        text = None
+    if text is None or text.startswith("\ufeff"):
+        raise ConfigError(f"{path} is not plain UTF-8; save it as UTF-8 without a byte order mark")
+    return text
 
 
 def project_files(root: Path, runner: ProcessRunner) -> list[str]:

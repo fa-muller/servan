@@ -127,7 +127,7 @@ def test_add_routes_agents_and_skills(library_dir, tmp_path):
     root = tmp_path / "proj"
     root.mkdir()
     (root / ".servan.toml").write_text('profile = "test"\n')
-    service = LibraryService(LibraryLoader())
+    service = LibraryService(LibraryLoader(library_dir))
     service.add(root, "react-quality")
     service.add(root, "math-sme")
     text = (root / ".servan.toml").read_text()
@@ -139,7 +139,7 @@ def test_add_routes_agents_and_skills(library_dir, tmp_path):
 
 def test_remove_skill_deletes_unmodified_install(cfg_dir, library_dir, skill_project):
     SyncService(clock=FixedClock()).sync(skill_project)
-    LibraryService(LibraryLoader()).remove(skill_project, "react-quality")
+    LibraryService(LibraryLoader(library_dir)).remove(skill_project, "react-quality")
     assert not (skill_project / ".opencode/skills/react-quality").exists()
     assert 'skills = []' in (skill_project / ".servan.toml").read_text()
     assert "skill:react-quality" not in read_lock(skill_project)["installs"]
@@ -150,13 +150,13 @@ def test_import_claude_copies_folder_unchanged(library_dir, tmp_path):
     (source / "refs").mkdir(parents=True)
     (source / "SKILL.md").write_text("---\nname: pdf-tools\ndescription: x\n---\n")
     (source / "refs" / "spec.pdf").write_bytes(b"%PDF-fake")
-    target = LibraryService(LibraryLoader()).import_claude(source)
+    target = LibraryService(LibraryLoader(library_dir)).import_claude(source)
     assert target == library_dir / "skills" / "pdf-tools"
     assert tree(target) == tree(source)
     with pytest.raises(ConfigError, match="already exists"):
-        LibraryService(LibraryLoader()).import_claude(source)
+        LibraryService(LibraryLoader(library_dir)).import_claude(source)
     with pytest.raises(ConfigError, match=r"no SKILL\.md"):
-        LibraryService(LibraryLoader()).import_claude(tmp_path / "downloads")
+        LibraryService(LibraryLoader(library_dir)).import_claude(tmp_path / "downloads")
 
 
 def test_import_claude_from_inside_the_skill_folder(library_dir, tmp_path, monkeypatch):
@@ -164,13 +164,13 @@ def test_import_claude_from_inside_the_skill_folder(library_dir, tmp_path, monke
     source.mkdir(parents=True)
     (source / "SKILL.md").write_text("---\nname: pdf-tools\ndescription: x\n---\n")
     monkeypatch.chdir(source)
-    target = LibraryService(LibraryLoader()).import_claude(pathlib.Path("."))
+    target = LibraryService(LibraryLoader(library_dir)).import_claude(pathlib.Path("."))
     assert target == library_dir / "skills" / "pdf-tools"
-    assert list(LibraryLoader().skills()) == ["pdf-tools", "react-quality"]
+    assert list(LibraryLoader(library_dir).skills()) == ["pdf-tools", "react-quality"]
 
 
 def test_new_skill_scaffolds_and_refuses_overwrite(library_dir):
-    service = LibraryService(LibraryLoader())
+    service = LibraryService(LibraryLoader(library_dir))
     created = service.new_skill("data-quality")
     assert created == library_dir / "skills" / "data-quality" / "SKILL.md"
     assert "name: data-quality" in created.read_text()

@@ -9,11 +9,11 @@ from __future__ import annotations
 import pathlib
 import shutil
 from collections.abc import Callable
-from typing import Literal
 
 from ..abstractions import Clock
 from ..config.project_config import ProjectConfig
 from ..files import write_text
+from ..library.item_kind import ItemKind
 from ..library.layout import agent_file, skill_dir
 from ..library.loader import LibraryLoader
 from ..library.lockfile import LibraryLock, LockEntry, content_hash, folder_hash
@@ -42,7 +42,7 @@ class LibraryRenderer(Renderer):
         path = agent_file(root, name)
         content = self._stamped(name, qualified_id)
         current = content_hash(path.read_text(encoding="utf-8")) if path.exists() else None
-        return self._install(root, lock, "agent", name, path, current, content_hash(content),
+        return self._install(root, lock, ItemKind.AGENT, name, path, current, content_hash(content),
                              force, lambda: write_text(path, content))
 
     def _skill(self, root: pathlib.Path, lock: LibraryLock, name: str, force: bool) -> Artifact:
@@ -55,10 +55,10 @@ class LibraryRenderer(Renderer):
             shutil.copytree(source, target)
 
         current = folder_hash(target) if target.is_dir() else None
-        return self._install(root, lock, "skill", name, target, current, folder_hash(source),
+        return self._install(root, lock, ItemKind.SKILL, name, target, current, folder_hash(source),
                              force, copy)
 
-    def _install(self, root: pathlib.Path, lock: LibraryLock, kind: Literal["agent", "skill"],
+    def _install(self, root: pathlib.Path, lock: LibraryLock, kind: ItemKind,
                  name: str, path: pathlib.Path, current: str | None, desired: str,
                  force: bool, copy: Callable[[], None]) -> Artifact:
         label = f"library {kind} {name}"
@@ -72,7 +72,7 @@ class LibraryRenderer(Renderer):
         def install() -> None:
             copy()
             lock.installs[f"{kind}:{name}"] = LockEntry(
-                kind=kind, source=f"{kind}s/{name}" + (".md" if kind == "agent" else ""),
+                kind=kind, source=f"{kind}s/{name}" + (".md" if kind is ItemKind.AGENT else ""),
                 date=self._clock.now().date().isoformat(), sha256=desired)
             lock.save(root)
 

@@ -6,6 +6,7 @@ from pathlib import Path
 from pydantic import BaseModel, ConfigDict
 
 from ..abstractions import Clock
+from ..files import append_line
 from .result import TaskResult
 
 
@@ -35,6 +36,4 @@ class RunHistory:
                            attempts=result.attempts, tokens_in=usage.tokens_in,
                            tokens_out=usage.tokens_out, tokens_cached=usage.tokens_cached,
                            cost=usage.cost)
-        self._path.parent.mkdir(parents=True, exist_ok=True)
-        with self._path.open("a", encoding="utf-8", newline="\n") as handle:
-            handle.write(record.model_dump_json() + "\n")
+        append_line(self._path, record.model_dump_json())

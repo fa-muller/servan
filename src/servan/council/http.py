@@ -1,4 +1,8 @@
-"""JSON over HTTP for the voter backends."""
+"""JSON over HTTP for the voter backends.
+
+A vote is a short answer in one piece, and Ollama's own API is not the OpenAI one, so the council
+does not go through the streaming chat client that `servan run` uses for long answers.
+"""
 from __future__ import annotations
 
 import json
