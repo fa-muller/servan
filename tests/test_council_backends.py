@@ -119,6 +119,25 @@ def test_minutes_writer(tmp_path):
     assert "race condition" in text and "spec §3" in text
 
 
+def test_minutes_of_a_second_meeting_do_not_replace_the_first(tmp_path):
+    """After an escalation you change the spec and ask again, often on the same day."""
+    vote = Vote(agent="tester", lane="testability", verdict="object", blocking=True,
+                objections=({"id": "T1", "claim": "no way to test it:\n\n# Why\n- it is random",
+                             "severity": "must", "evidence": "line 2\nand 3"},),
+                counter_proposal="seed it\nper test", steelman_against="-", confidence=0.5)
+    minutes = MeetingMinutes(topic="Shuffle", outcome="escalated", unresolved=("a\nb",),
+                             rounds=(RoundRecord(number=1, proposal_hash="0", votes=(vote,)),))
+    writer = MinutesWriter(FixedClock())
+    paths = [writer.write(tmp_path, minutes) for _ in range(3)]
+    assert [path.name for path in paths] == [
+        "2026-08-07-shuffle.md", "2026-08-07-shuffle-2.md", "2026-08-07-shuffle-3.md"]
+    lines = paths[0].read_text(encoding="utf-8").splitlines()
+    assert ("- [T1] (tester, must) no way to test it: # Why - it is random "
+            "(evidence: line 2 and 3)") in lines
+    assert "- tester: seed it per test" in lines and "- a b" in lines
+    assert not [line for line in lines if line.startswith("# Why")]
+
+
 def test_empty_reply_is_not_a_question(monkeypatch):
     monkeypatch.setattr(http, "post_json",
                         lambda url, payload, headers=None, timeout=120:
