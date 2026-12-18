@@ -2,6 +2,7 @@
 import importlib.resources
 import pathlib
 import re
+import shutil
 import tomllib
 
 import pytest
@@ -11,7 +12,9 @@ from servan.cli import app
 from servan.config import ConfigLoader, ProjectConfig, StandardsLoader
 from servan.config.provider import Zone
 from servan.governance import AccessPolicy
+from servan.infrastructure import SubprocessRunner
 from servan.library import LibraryLoader
+from servan.run import ConfidentialData
 from servan.team import TeamResolver
 
 TEMPLATE = importlib.resources.files("servan").joinpath("template")
@@ -71,6 +74,20 @@ def test_customer_example_clears_only_the_local_model():
     assert {"architect", *config.council.voters} <= team.keys()
     assert [role for role in team if policy.cleared(role)] == ["data-engineer"]
     assert [role for role in team if team[role].provider.zone is Zone.LOCAL] == ["data-engineer"]
+
+
+def test_customer_example_has_no_customer_in_its_public_files(tmp_path):
+    """Otherwise `servan run` would stop at the first task of the README's walk-through."""
+    root = tmp_path / "project"
+    shutil.copytree(EXAMPLES / "customer-data/project", root)
+    (root / "data").mkdir()
+    (root / "customers.sample.csv").rename(root / "data/customers.csv")
+    project = ProjectConfig.model_validate(
+        tomllib.loads((root / ".servan.toml").read_text(encoding="utf-8")))
+    config = ConfigLoader(EXAMPLES / "customer-data/config").load_global()
+    policy = AccessPolicy(project, TeamResolver(config).resolve(project))
+    data = ConfidentialData(root, policy, SubprocessRunner())
+    assert data.files == ("data/customers.csv",) and data.exposed() == ()
 
 
 def test_readme_lists_every_command():

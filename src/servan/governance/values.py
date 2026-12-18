@@ -7,17 +7,25 @@ import re
 from collections.abc import Iterator
 
 DELIMITERS = ";,\t|"
+TABLES = (".csv", ".tsv")
+RECORDS = (".json", ".jsonl", ".ndjson")
 _CELL = re.compile(r"[,;\t\n|\"'{}\[\]<>=]+")
 
 
 def cells(rel: str, text: str, columns: tuple[str, ...]) -> Iterator[str]:
     """Values of the named columns. Without names, or without columns in the file, all of them."""
-    if columns and rel.endswith((".csv", ".tsv")):
-        yield from _table(text, columns)
-    elif columns and rel.endswith((".json", ".jsonl", ".ndjson")):
-        yield from _json(text, columns)
+    if columns and rel.endswith(TABLES + RECORDS):
+        yield from column_values(rel, text, columns)
     else:
         yield from _CELL.split(text)
+
+
+def column_values(rel: str, text: str, columns: tuple[str, ...]) -> Iterator[str]:
+    """Values of the named columns, and nothing from a file that has no columns."""
+    if columns and rel.endswith(TABLES):
+        yield from _table(text, columns)
+    elif columns and rel.endswith(RECORDS):
+        yield from _json(text, columns)
 
 
 def _table(text: str, columns: tuple[str, ...]) -> Iterator[str]:
