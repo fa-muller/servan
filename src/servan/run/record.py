@@ -3,7 +3,6 @@ from __future__ import annotations
 
 import abc
 import json
-import re
 
 from ..abstractions import Clock
 from ..context import definitions
@@ -50,9 +49,8 @@ class WikiRecorder(TaskRecorder):
         if refused:
             lines += ["", "## Refused", "", "servan undid these writes:", "",
                       *(f"- {entry}" for entry in refused)]
-        name = re.sub(r"[^\w.-]+", "-", task.id)
-        workspace.write(f"wiki/tasks/{name}.md", "\n".join(lines) + "\n")
-        self._list(workspace, name, task.title, date)
+        workspace.write(f"wiki/tasks/{task.slug}.md", "\n".join(lines) + "\n")
+        self._list(workspace, task.slug, task.title, date)
 
     @staticmethod
     def _list(workspace: Workspace, name: str, title: str, date: str) -> None:

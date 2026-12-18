@@ -1,6 +1,7 @@
 """A unit of work for the loop."""
 from __future__ import annotations
 
+import re
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -29,6 +30,12 @@ class Task:
     body: str
     role: str = DEFAULT_ROLE
     check: str | None = None
+
+    @property
+    def slug(self) -> str:
+        """The id as part of a file name or a branch name. A task file may be called anything."""
+        name = re.sub(r"[^\w.-]+", "-", self.id)
+        return re.sub(r"\.{2,}", ".", name).strip(".-") or "task"
 
     @classmethod
     def from_record(cls, record: TaskRecord) -> Task:

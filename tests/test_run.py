@@ -1,6 +1,7 @@
 """The loop that works on tasks, with real git and a scripted agent."""
 import json
 import os
+import shutil
 import sys
 
 import pytest
@@ -16,6 +17,7 @@ from servan.lint import LintEngine
 from servan.llm import LlmError, Usage
 from servan.run import ConfidentialData, RunHistory, RunService, TaskLoop, WikiRecorder, ready_tasks
 from servan.run.judge import Judge
+from servan.run.workspace import Workspace
 from servan.tasks import Task
 from servan.team import ResolvedModel
 
@@ -306,6 +308,33 @@ def test_best_unfinished_state_is_kept_on_a_branch(calc):
     assert calc("show", "servan/t-1:calc.py") == ONLY_DOUBLE.strip()
     assert (calc.root / "calc.py").read_text() == NEITHER
     assert [a.stuck for a in engine.seen] == [0, 0]
+
+
+def test_branch_for_unfinished_work_gets_a_name_git_accepts(calc):
+    """The id of a task from a file is the file's name, which may hold anything."""
+    engine = ScriptedEngine(write("calc.py", ONLY_DOUBLE), unavailable)
+    task = Task("fix my report..v2", "Double and half", "Both work.")
+    (result,) = run(calc, engine, attempts=2, tasks=(task,), check=PYTEST)
+    assert "best state on branch servan/fix-my-report.v2" in result.summary
+    assert calc("show", "servan/fix-my-report.v2:calc.py") == ONLY_DOUBLE.strip()
+
+
+def test_project_has_to_be_the_root_of_its_repository(git):
+    """A worktree is a copy of the whole repository, so a folder inside it would not line up."""
+    with pytest.raises(ConfigError, match="is a folder inside a repository"), \
+            Workspace(git.root / "tests", SubprocessRunner()):
+        pass
+    assert git("worktree", "list").count("\n") == 0
+
+
+def test_workspace_that_was_never_opened_deletes_nothing(git, monkeypatch):
+    deleted = []
+    monkeypatch.setattr(shutil, "rmtree", lambda path, **_: deleted.append(path))
+    workspace = Workspace(git.root, SubprocessRunner())
+    workspace.__exit__(None, None, None)
+    assert deleted == []
+    with pytest.raises(RuntimeError, match="not open"):
+        _ = workspace.path
 
 
 def test_unchanged_files_count_as_being_stuck(calc):

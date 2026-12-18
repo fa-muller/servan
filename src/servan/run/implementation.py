@@ -160,7 +160,7 @@ class Implementation:
     def _give_up(self, attempts: int) -> TaskResult:
         branch = ""
         if self._best.commit != self._base.commit:
-            branch = f"servan/{self._task.id}"
+            branch = f"servan/{self._task.slug}"
             self._workspace.keep(branch, self._best.commit)
         return TaskResult(self._task, False, attempts, self._usage,
                           failure=self._best.verdict.output or self._note, branch=branch)

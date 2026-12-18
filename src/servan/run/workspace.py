@@ -26,22 +26,37 @@ class Workspace:
         self._revealed = False
         self._root = root.resolve()
         self._runner = runner
-        self._folder = Path(tempfile.gettempdir())
-        self.path = self._folder
+        self._folder: Path | None = None
+
+    @property
+    def path(self) -> Path:
+        if self._folder is None:
+            raise RuntimeError("the workspace is not open; use it in a `with` block")
+        return self._folder / self._root.name
 
     def __enter__(self) -> Workspace:
         branch = self._git_root("rev-parse", "--abbrev-ref", "HEAD").strip()
         if branch in PROTECTED_BRANCHES:
             raise ConfigError(f"refusing to commit to {branch}; switch to a feature branch first")
+        if self._git_root("rev-parse", "--show-prefix").strip():
+            raise ConfigError(f"{self._root} is a folder inside a repository, and servan works on "
+                              "whole repositories; run it at the top, or give the folder a "
+                              "repository of its own")
         self._folder = Path(tempfile.mkdtemp(prefix="servan-run-"))
-        self.path = self._folder / self._root.name
-        self._git_root("worktree", "add", "--detach", str(self.path), "HEAD")
-        self.reveal(False)
+        try:
+            self._git_root("worktree", "add", "--detach", str(self.path), "HEAD")
+            self.reveal(False)
+        except BaseException:
+            self.__exit__(None, None, None)
+            raise
         return self
 
     def __exit__(self, kind: type[BaseException] | None, error: BaseException | None,
                  trace: TracebackType | None) -> None:
+        if self._folder is None:
+            return
         shutil.rmtree(self._folder, ignore_errors=True)
+        self._folder = None
         self._git_root("worktree", "prune", "--expire", "now")
 
     def reveal(self, confidential: bool) -> tuple[str, ...]:
