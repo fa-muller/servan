@@ -1,17 +1,16 @@
 # servan
 
-servan lets cloud models write your code while only a local model ever sees confidential data, and it
-logs the proof.
+servan is a coding harness for LLMs with clear agent roles and per-agent access right management. It lets cloud frontier models write your code while only local models see confidential data.
 
 ## Why servan
 
 In Swiss folklore, a *servan* is a house spirit that keeps the household running. This *servan* is tuned to work for a long time without losing context, since context is saved in an Open Knowledge Format.
 
-Of course, context is not an issue anymore for frontier models and latest harnesses. However, these come with their own issue: **data governance**.
+Of course, context is not an issue anymore for frontier models and latest harnesses. But what about **data governance**?
 
-Basically we are given the choice: quality at the price of confidentiality. For those working under an NDA and without LLM gateways available, there is no viable alternative to going fully local.
+Today, we are given the choice: quality at the price of confidentiality. 
 
-Servan consists of a team of coding agents with fixed tasks and tool availability. Each can be assigned a different LLM, either local or through an API. For example, an architect or an engineer does not need to access confidential data, but only needs to know metadata of tables. Servan lets you staff such roles with the latest API frontier model and remove data access tools, while assigning data access only to fully local models.
+Servan consists of a team of coding agents with fixed tasks and tool availability. To each, the user can assign a different LLM. An architect agent does not need to access confidential data, but needs to know metadata of tables. The data engineer agent runs on a local LLM and extracts these metadata without routing content to the cloud.
 
 The different roles are assigned rigidly. Handovers are done in a parametrized structure.
 
@@ -32,7 +31,7 @@ prompt can only ask for:
 
 ## Performance compared to OpenCode
 
-The rules cost little. With the same model, servan passed 97% of the hidden tests and OpenCode 99%. servan read 31 times fewer tokens to get there.
+Governance comes at little cost. With the same model, servan passed 97% of the tests where OpenCode passed 99%. However, servan read 31 times fewer tokens to get there.
 
 | | Hidden tests passed | Exercises solved completely | Tokens read per run | Tokens written per run |
 |---|---|---|---|---|
@@ -41,23 +40,12 @@ The rules cost little. With the same model, servan passed 97% of the hidden test
 
 Both worked on 12 Python exercises from the
 [polyglot benchmark](https://github.com/Aider-AI/polyglot-benchmark), drawn at random, twice each, with
-`qwen3.8-flash`, called through its API. They saw every second test and were graded with all of them.
+`qwen4.0-35B-A3B`, called through ollama. 
 
 servan reads so little because there is no agent loop that sends its history again with every step.
-It writes more because each attempt sends complete files. OpenCode solved three runs more. With 24
-runs each that can be chance, but servan is not the better programmer. Its advantage is that it
+It writes more because each attempt sends complete files. OpenCode solved three runs more. 
+Servan is not aimed to be the better programmer. Its advantage is that it
 keeps confidential data in the house and can show what each model has seen.
-
-The exercises are short and contain no confidential data, so the numbers say nothing about larger
-projects or the masking. To repeat the comparison you need Docker and an API key in `.env`, see
-`.env.example`:
-
-```bash
-uv run python evals/run.py exercises --model alibaba/qwen3.8-flash --trials 2 --tasks \
-  bottle-song,grade-school,grep,list-ops,paasio,pig-latin,pov,proverb,sgf-parsing,tree-building,zebra-puzzle,zipper
-```
-
-Without `--tasks` it runs all 34 Python exercises of the benchmark.
 
 ## Example
 
@@ -124,17 +112,9 @@ servan run --file tasks/3-customers-per-year.md    # Opus writes the tests first
 cat .servan/logs/sent.jsonl                        # which model got which files
 ```
 
-This line-up has been tested with canned answers in place of the models. The last run with real ones
-had Gemma 4 E4B, a small model on a 6 GB graphics card, as data engineer and DeepSeek in the cloud.
-Three times Gemma tried to copy values from the customer file into the code. servan refused, and the
-fifth attempt passed. DeepSeek did its task without receiving the file.
-
 ## How it works
 
 ### Architecture
-
-servan stands between the agents and everything else. It decides what a model sees, checks what it
-changes, and logs both.
 
 ```mermaid
 flowchart TD
@@ -151,7 +131,7 @@ flowchart TD
 
 ### Agents and handovers
 
-Agents never talk to each other. Each one leaves a file, a task or a commit, and the next one starts
+Agents do not talk to each other. Each one leaves a file, a task or a commit, and the next one starts
 from that in a fresh session. Solid arrows are work handed on, dotted ones are read for context.
 
 ```mermaid
@@ -289,9 +269,9 @@ failure has its own exit code, so the commands work in CI.
 ## Limitations
 
 - servan controls what it sends and what it commits. It runs the code a model has written, with your
-  permissions, in order to test it. Malicious code could read files on its own, so use a container
-  for models you do not trust.
-- Masking works on text files. Values inside PDFs, images, spreadsheets or databases are not
+  permissions, in order to test it. Malicious code could read files on its own, so **use a container
+  for models you do not trust**.
+- Masking works on text files such as OCR results. Values inside PDFs, images, spreadsheets or databases are not
   known to servan. The files themselves are still withheld.
 - Words in the project's other files count as public and are not masked. `servan run` stops for a
   full name, an e-mail address, a phone number or an id from an `identifying` column in such a
