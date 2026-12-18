@@ -1,6 +1,6 @@
 # servan
 
-Python CLI that scaffolds, configures and audits agent teams running on OpenCode.
+Python CLI that runs a team of coding agents and enforces which model may see and write which files.
 @README.md explains what it does.
 
 ## Three layers that look alike

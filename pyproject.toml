@@ -1,7 +1,7 @@
 [project]
 name = "servan"
 dynamic = ["version"]
-description = "Scaffolding, configuration and guardrails for multi-agent coding teams on OpenCode"
+description = "Coding agents with data governance: each role has its own model, and only local models see confidential data"
 readme = "README.md"
 requires-python = ">=3.12"
 license = "MIT"
