@@ -98,7 +98,8 @@ library_app = typer.Typer(no_args_is_help=True, help="Manage reusable agents and
 app.add_typer(standards_app, name="standards")
 app.add_typer(library_app, name="library")
 
-Project = Annotated[pathlib.Path, typer.Option("--project", "-p", help="Project root.")]
+Project = Annotated[pathlib.Path, typer.Option("--project", "-p", help="Project root.",
+                                                exists=True, file_okay=False)]
 Server = Annotated[str, typer.Option("--server", help="OpenCode server URL.")]
 NoLedger = Annotated[bool, typer.Option("--no-bd", help="Skip the Beads task ledger.")]
 HERE = pathlib.Path(".")
@@ -292,6 +293,11 @@ def run(ctx: typer.Context,
             "--file", "-f", help="Take the task from a markdown file. Repeatable.")] = None,
         ) -> None:
     """Have the team work on a task until its check passes. Exits 6 if one is left undone."""
+    if files and (every or task_id):
+        raise ConfigError("--file cannot be combined with a task id or --all; a run takes its "
+                          "tasks either from files or from the ledger")
+    # Read now, so that a mistyped name does not surface after an hour of work on the first file.
+    from_files = [Task.from_file(_existing(path)) for path in files or []]
     runner = SubprocessRunner()
     project_config = ctx.obj.load_project(project)
     config = ctx.obj.load_global()
@@ -303,7 +309,7 @@ def run(ctx: typer.Context,
     ledger = BeadsLedger(project, runner)
     tasks: Iterator[Task]
     if files:
-        tasks = map(Task.from_file, map(_existing, files))
+        tasks = iter(from_files)
     elif task_id:
         tasks = iter([find_task(ledger, task_id)])
     else:
@@ -339,6 +345,9 @@ def access(ctx: typer.Context, path: Annotated[str | None, typer.Argument(
     policy = AccessPolicy(project_config, team)
     row = "{:<18} {:<34} {:<9} {}"
     last = path or "confidential files"
+    if path:
+        # The rules name files from the project root with forward slashes, however it was typed.
+        path = _within(project, project / path)
     typer.echo(row.format("role", "model", "zone", last))
     for role, model in sorted(team.items()):
         if path:

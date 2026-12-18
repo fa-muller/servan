@@ -397,9 +397,25 @@ def test_access_command_shows_who_may_see_what(tmp_path, project, servers):
     assert "local" in rows["data-engineer"] and "cleared" in rows["data-engineer"]
     assert "external" in rows["engineer"] and "never sent" in rows["engineer"]
     assert "1 confidential file(s)" in result.output
-    result = CliRunner().invoke(app, [*options, "access", "data/customers.csv", "-p", str(project)])
-    rows = {line.split()[0]: line for line in result.output.splitlines()}
-    assert rows["data-engineer"].endswith("read") and rows["engineer"].endswith("no access")
+    for spelling in ("data/customers.csv", "data\\customers.csv", "./data/customers.csv",
+                     "specs/../data/customers.csv", str(project / "data/customers.csv")):
+        result = CliRunner().invoke(app, [*options, "access", spelling, "-p", str(project)])
+        rows = {line.split()[0]: line for line in result.output.splitlines()}
+        assert rows["data-engineer"].endswith("read"), spelling
+        assert rows["engineer"].endswith("no access"), spelling
+
+
+def test_run_checks_its_arguments_before_any_work(tmp_path, project, servers):
+    local, at_home = servers()
+    external, abroad = servers(file("report.py", CODE))
+    options = configure(tmp_path, project, local, external)
+    first = str(task(tmp_path))
+    for arguments, reason in ((["-f", first, "-f", str(tmp_path / "typo.md")], "file not found"),
+                              (["-f", first, "--all"], "cannot be combined"),
+                              (["rb-1", "-f", first], "cannot be combined")):
+        result = CliRunner().invoke(app, [*options, "run", "-p", str(project), *arguments])
+        assert result.exit_code == 2 and reason in result.output, result.output
+    assert at_home == abroad == []
 
 
 @pytest.mark.parametrize(("url", "fine"), [

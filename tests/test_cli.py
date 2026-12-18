@@ -63,6 +63,15 @@ def test_config_error_exits_2(tmp_path, monkeypatch):
     assert "servan:" in result.output
 
 
+@pytest.mark.parametrize("command", [["lint"], ["survey"], ["status"], ["sync"], ["check"]])
+def test_project_folder_has_to_exist(tmp_path, monkeypatch, command):
+    """A typo in a CI job should not report a clean result for a folder that is not there."""
+    monkeypatch.chdir(tmp_path)
+    result = runner.invoke(app, [*command, "-p", "nope"])
+    assert result.exit_code == 2 and "nope" in result.output
+    assert not (tmp_path / "nope").exists()
+
+
 def test_unexpected_error_exits_1(monkeypatch, capsys):
     def boom():
         raise RuntimeError("boom")

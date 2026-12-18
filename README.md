@@ -53,8 +53,11 @@ projects or the masking. To repeat the comparison you need Docker and an API key
 `.env.example`:
 
 ```bash
-uv run python evals/run.py exercises --model alibaba/qwen3.8-flash --trials 2
+uv run python evals/run.py exercises --model alibaba/qwen3.8-flash --trials 2 --tasks \
+  bottle-song,grade-school,grep,list-ops,paasio,pig-latin,pov,proverb,sgf-parsing,tree-building,zebra-puzzle,zipper
 ```
+
+Without `--tasks` it runs all 34 Python exercises of the benchmark.
 
 ## Example
 
