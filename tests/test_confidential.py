@@ -458,6 +458,20 @@ def test_read_entitlement_and_roles():
         policy.model("ghost")
 
 
+def test_protection_ignores_case_because_windows_and_macos_do():
+    provider = ProviderConfig(kind="openai-compatible", base_url="http://localhost:1/v1")
+    team = {"engineer": ResolvedModel.from_spec("m", ModelSpec(provider="p", id="m"), provider)}
+    rules = Entitlement(write=("shop/*",), deny=("shop/customers.py",))
+    policy = AccessPolicy(ProjectConfig(data={"confidential": ["data/*"]},
+                                        entitlements={"engineer": rules}), team)
+    assert policy.is_confidential("Data/Customers.csv")
+    assert not policy.may_read("engineer", "DATA/customers.csv")
+    for rel in (".GIT", ".Servan.toml", "Wiki/index.md", "Shop/Customers.py", "Data/new.csv"):
+        assert not policy.may_write("engineer", rel), rel
+    assert policy.may_write("engineer", "shop/report.py")
+    assert not policy.may_write("engineer", "Shop/report.py")  # what is allowed stays exact
+
+
 def test_task_role_comes_from_frontmatter(tmp_path):
     path = tmp_path / "t.md"
     path.write_text("---\nrole: data-engineer\ncheck: make a\n---\n# Title\n\nBody\n")

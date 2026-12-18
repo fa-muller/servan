@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from enum import StrEnum
 
-from ..config.entitlement import Entitlement, matches
+from ..config.entitlement import Entitlement, protects
 from ..config.project_config import ProjectConfig
 from ..config.provider import Zone
 from ..errors import ConfigError
@@ -51,7 +51,7 @@ class AccessPolicy:
         return model
 
     def is_confidential(self, rel: str) -> bool:
-        return matches(rel, self._confidential)
+        return protects(rel, self._confidential)
 
     def cleared(self, role: str) -> bool:
         """For confidential files. Nobody is by default, local models included."""
@@ -65,7 +65,7 @@ class AccessPolicy:
     def may_write(self, role: str, rel: str,
                   existing_tests: frozenset[str] = frozenset()) -> bool:
         """The tester owns the tests. Others may add tests but not touch existing ones."""
-        if (matches(rel, CONTROL_FILES) or self.is_confidential(rel)
+        if (protects(rel, CONTROL_FILES) or self.is_confidential(rel)
                 or not self._entitlement(role).may_write(rel)):
             return False
         return is_test_path(rel) if role == Role.TESTER else rel not in existing_tests

@@ -19,8 +19,13 @@ class Entitlement(BaseModel):
         return matches(rel, self.read)
 
     def may_write(self, rel: str) -> bool:
-        return matches(rel, self.write) and not matches(rel, self.deny)
+        return matches(rel, self.write) and not protects(rel, self.deny)
 
 
 def matches(rel: str, patterns: tuple[str, ...]) -> bool:
     return any(fnmatch.fnmatchcase(rel, pattern) for pattern in patterns)
+
+
+def protects(rel: str, patterns: tuple[str, ...]) -> bool:
+    """Like `matches`, but blind to case, as Windows and macOS open `data/x` for `Data/X`."""
+    return matches(rel.casefold(), tuple(pattern.casefold() for pattern in patterns))
