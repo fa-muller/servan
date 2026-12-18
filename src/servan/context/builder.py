@@ -22,7 +22,7 @@ LISTED_FILES = 60
 DATA_LINES = 20
 DATA_SUFFIXES = (".csv", ".tsv", ".jsonl", ".ndjson", ".log", ".sql")
 # Hidden files, lockfiles and what servan itself puts into a project.
-_NOISE = re.compile(r"(^|/)(\.(?!github)[^/]+(/|$)|[^/]*\.lock$|package-lock\.json$|\.gitkeep$)"
+_NOISE = re.compile(r"(^|/)(\.(?!github)[^/]+(/|$)|[^/]*\.lock$|package-lock\.json$)"
                     r"|^(wiki/|raw/|AGENTS[^/]*\.md$|CLAUDE\.md$|opencode\.json$|tools/wiki-status)")
 _WORD = re.compile(r"[A-Za-z_]\w{2,}")
 

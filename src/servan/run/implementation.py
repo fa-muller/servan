@@ -130,8 +130,7 @@ class Implementation:
 
     def _passing_tests_changed(self) -> bool:
         """Only the failing tests are in doubt. Python files are compared test by test."""
-        failing = {failure.test.rpartition(".")[2].partition("[")[0]
-                   for failure in self._best.verdict.failures}
+        failing = {failure.test.partition("[")[0] for failure in self._best.verdict.failures}
         for rel in self._own_tests:
             old, new = self._workspace.read_at(self._best.commit, rel), self._workspace.read(rel)
             if rel.endswith(".py") and changed_definitions(old or "", new or "") - failing:
@@ -174,8 +173,10 @@ class Implementation:
 
 
 def _undone(verdict: Verdict, best: Verdict) -> str:
-    text = (f"Your last change was undone: only {verdict.passing} tests passed with it, "
-            f"{best.passing} pass without it.")
+    with_it = ("the check gave no result" if verdict.passing is None
+               else f"only {verdict.passing} tests passed")
+    without = "it passes" if best.passed else f"{best.passing} pass"
+    text = f"Your last change was undone: {with_it} with it, {without} without it."
     if verdict.failures:
         lines = [line for line in verdict.failures[0].text.splitlines() if line.startswith("E ")]
         text += f" It broke `{verdict.failures[0].test}`" + (f": {lines[0][2:].strip()}" if lines
@@ -186,4 +187,6 @@ def _undone(verdict: Verdict, best: Verdict) -> str:
 def _describe(verdict: Verdict) -> str:
     if verdict.passed:
         return "passed"
-    return f"failed, {verdict.passing} tests pass, {len(verdict.failures)} reported failures"
+    passing = "no count of passing tests" if verdict.passing is None else (
+        f"{verdict.passing} tests pass")
+    return f"failed, {passing}, {len(verdict.failures)} reported failures"

@@ -16,9 +16,10 @@ from servan.ledger import TaskRecord
 from servan.lint import LintEngine
 from servan.llm import LlmError, Usage
 from servan.run import ConfidentialData, RunHistory, RunService, TaskLoop, WikiRecorder, ready_tasks
+from servan.run.implementation import _undone
 from servan.run.judge import Judge
 from servan.run.workspace import Workspace
-from servan.tasks import Task
+from servan.tasks import Task, Verdict
 from servan.team import ResolvedModel
 
 CHECK = f'"{sys.executable.replace(chr(92), "/")}" check.py'
@@ -335,6 +336,15 @@ def test_workspace_that_was_never_opened_deletes_nothing(git, monkeypatch):
     assert deleted == []
     with pytest.raises(RuntimeError, match="not open"):
         _ = workspace.path
+
+
+def test_note_about_an_undone_change_makes_sense_without_counts():
+    """A check that timed out has no count, and one that passed needs none."""
+    counted = Verdict(passed=False, passing=3)
+    assert _undone(Verdict(passed=False, output="timed out"), counted) == (
+        "Your last change was undone: the check gave no result with it, 3 pass without it.")
+    assert _undone(Verdict(passed=False, passing=0), Verdict(passed=True)) == (
+        "Your last change was undone: only 0 tests passed with it, it passes without it.")
 
 
 def test_unchanged_files_count_as_being_stuck(calc):

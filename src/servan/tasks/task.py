@@ -5,11 +5,11 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-import yaml
-from pydantic import BaseModel, ConfigDict, ValidationError
+from pydantic import BaseModel, ConfigDict
 
 from ..errors import ConfigError
 from ..ledger.base import TaskRecord
+from .frontmatter import read_frontmatter
 
 DEFAULT_ROLE = "engineer"
 ROLE_LABEL = "role:"
@@ -54,13 +54,6 @@ class Task:
     @classmethod
     def from_file(cls, path: Path) -> Task:
         """Markdown, with `role` and `check` in optional frontmatter."""
-        body, head = path.read_text(encoding="utf-8").strip(), _Head()
-        if body.startswith("---\n"):
-            text, _, body = body[4:].partition("\n---")
-            body = body.strip()
-            try:
-                head = _Head.model_validate(yaml.safe_load(text) or {})
-            except (yaml.YAMLError, ValidationError) as exc:
-                raise ConfigError(f"{path}: invalid frontmatter: {exc}") from exc
+        head, body = read_frontmatter(path, _Head)
         title = body.partition("\n")[0].lstrip("# ").strip() if body else path.stem
         return cls(path.stem, title, body, head.role, head.check)

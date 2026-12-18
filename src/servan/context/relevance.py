@@ -6,7 +6,8 @@ import re
 from collections.abc import Iterable, Mapping
 from pathlib import PurePosixPath
 
-_PY_IMPORT = re.compile(r"(?m)^\s*(?:from\s+(\.*[\w.]*)\s+import\s+([\w, ]+)|import\s+([\w.]+))")
+_PY_IMPORT = re.compile(r"(?m)^\s*(?:from\s+(\.*[\w.]*)\s+import\s+(?:\(([^)]*)\)|([\w, ]*))"
+                        r"|import\s+([\w., ]+))")
 _JS_IMPORT = re.compile(r"""(?:from\s+|require\(\s*|import\s+)["'](\.[^"']+)["']""")
 _JS_SUFFIXES = ("", ".ts", ".tsx", ".js", ".jsx", "/index.ts", "/index.js")
 
@@ -18,11 +19,13 @@ def rank(files: Mapping[str, str], task: str, failure: str,
          touched: Iterable[str] = ()) -> list[str]:
     """Most relevant first. Files without any sign of relevance are last, in name order."""
     scores = dict.fromkeys(files, 0)
+    # On Windows, pytest prints the paths of a traceback with backslashes.
+    task, failure = task.replace("\\", "/"), failure.replace("\\", "/")
     for rel in files:
         name = PurePosixPath(rel).name
-        if rel in task or (name in task and not name.startswith("__")):
+        if _mentions(task, rel) or (_mentions(task, name) and not name.startswith("__")):
             scores[rel] += NAMED_IN_TASK
-        if rel in failure:
+        if _mentions(failure, rel):
             scores[rel] += NAMED_IN_FAILURE
     for rel in touched:
         if rel in scores:
@@ -40,14 +43,23 @@ def rank(files: Mapping[str, str], task: str, failure: str,
     return sorted(files, key=lambda rel: (-scores[rel], rel))
 
 
+def _mentions(text: str, path: str) -> bool:
+    """Whether `text` mentions the file. `data.py` does not mention `a.py`."""
+    return path in text and re.search(
+        rf"(?<![\w.-]){re.escape(path)}(?!\w|[.-]\w)", text) is not None
+
+
 def imports(rel: str, files: Mapping[str, str]) -> set[str]:
     """Files of the project that this file imports."""
     folder = posixpath.dirname(rel)
     found: set[str] = set()
     if rel.endswith(".py"):
-        for module, names, plain in _PY_IMPORT.findall(files[rel]):
-            for path in _python_paths(module or plain, names, folder):
-                found |= {path} & files.keys()
+        for module, bracketed, inline, plain in _PY_IMPORT.findall(files[rel]):
+            targets = ([(name, []) for name in _imported(plain)] if plain
+                       else [(module, _imported(bracketed or inline))])
+            for target, names in targets:
+                for path in _python_paths(target, names, folder):
+                    found |= {path} & files.keys()
     else:
         for target in _JS_IMPORT.findall(files[rel]):
             base = posixpath.normpath(posixpath.join(folder, target))
@@ -55,7 +67,13 @@ def imports(rel: str, files: Mapping[str, str]) -> set[str]:
     return found - {rel}
 
 
-def _python_paths(module: str, names: str, folder: str) -> Iterable[str]:
+def _imported(listing: str) -> list[str]:
+    """The names in `a, b as c`, which in brackets can carry comments and line breaks."""
+    parts = re.sub(r"#.*", "", listing).split(",")
+    return [part.split()[0] for part in parts if part.strip()]
+
+
+def _python_paths(module: str, names: Iterable[str], folder: str) -> Iterable[str]:
     level = len(module) - len(module.lstrip("."))
     path = module.lstrip(".").replace(".", "/")
     if level:
@@ -64,7 +82,7 @@ def _python_paths(module: str, names: str, folder: str) -> Iterable[str]:
         roots = [folder]
     else:
         roots = ["", "src", folder]
-    parts = [path, *(f"{path}/{name.strip()}".lstrip("/") for name in names.split(",") if name)]
+    parts = [path, *(f"{path}/{name}".lstrip("/") for name in names)]
     for root in roots:
         for part in parts:
             base = posixpath.join(root, part) if part else root

@@ -3,17 +3,20 @@ from __future__ import annotations
 
 import ast
 import re
-from collections.abc import Set
+from collections.abc import Iterator, Set
 
 _DEFINITION = re.compile(
     r"^\s*(?:export\s+|public\s+|private\s+|pub\s+|static\s+|async\s+|default\s+)*"
     r"(?:class|def|function|func|fn|interface|type|struct|enum|trait|impl|const)\s+\w+")
-
-type _Definition = ast.FunctionDef | ast.AsyncFunctionDef | ast.ClassDef
+_FUNCTIONS = (ast.FunctionDef, ast.AsyncFunctionDef)
+_DEFINITIONS = (*_FUNCTIONS, ast.ClassDef)
 
 
 def outline(rel: str, text: str, keep: Set[str] = frozenset()) -> str:
-    """Signatures and docstrings. Functions and classes named in `keep` stay complete."""
+    """Imports, assignments and signatures, without docstrings and bodies.
+
+    Functions and classes named in `keep` stay complete.
+    """
     if rel.endswith(".py"):
         try:
             tree = ast.parse(text)
@@ -42,7 +45,7 @@ def definitions(rel: str, text: str) -> frozenset[str]:
 
 
 def changed_definitions(old: str, new: str) -> frozenset[str]:
-    """Names of functions, methods and classes' members in `old` whose code is gone or different."""
+    """Functions of `old` whose code is gone or different, methods as `Class.method`."""
     after = _bodies(new)
     return frozenset(name for name, body in _bodies(old).items() if after.get(name) != body)
 
@@ -52,23 +55,33 @@ def _bodies(text: str) -> dict[str, str]:
         tree = ast.parse(text)
     except SyntaxError:
         return {}
-    return {node.name: ast.dump(node) for node in ast.walk(tree)
-            if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef)}
+    return dict(_functions(tree))
 
 
-_DEFINITIONS = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+def _functions(node: ast.AST, prefix: str = "") -> Iterator[tuple[str, str]]:
+    """Named with their classes, because two classes can have a method of the same name."""
+    for child in ast.iter_child_nodes(node):
+        if isinstance(child, _FUNCTIONS):
+            yield prefix + child.name, ast.dump(child)
+        elif isinstance(child, ast.ClassDef):
+            yield from _functions(child, f"{prefix}{child.name}.")
+        else:
+            yield from _functions(child, prefix)
 
 
 def _python(body: list[ast.stmt], lines: list[str], keep: Set[str]) -> list[str]:
     shown: list[str] = []
     for node in body:
-        if not isinstance(node, _DEFINITIONS) or node.name in keep:
-            if isinstance(node, (*_DEFINITIONS, ast.Import, ast.ImportFrom, ast.Assign,
-                                 ast.AnnAssign)):
-                shown += lines[_first_line(node) - 1:node.end_lineno]
+        if not isinstance(node, _DEFINITIONS):
+            if isinstance(node, ast.Import | ast.ImportFrom | ast.Assign | ast.AnnAssign):
+                shown += lines[node.lineno - 1:node.end_lineno]
             continue
-        head = lines[_first_line(node) - 1:node.body[0].lineno - 1] or [lines[node.lineno - 1]]
-        shown += head
+        start, first = _first_line(node) - 1, node.body[0]
+        # A body that starts on the line of the signature leaves nothing to cut.
+        if node.name in keep or lines[first.lineno - 1][:first.col_offset].strip():
+            shown += lines[start:node.end_lineno]
+            continue
+        shown += lines[start:_first_line(first) - 1]
         if isinstance(node, ast.ClassDef):
             shown += _python(node.body, lines, keep)
         else:

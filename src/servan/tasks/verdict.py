@@ -21,9 +21,15 @@ class Verdict:
     failures: tuple[Failure, ...] = ()
 
     def worse_than(self, other: Verdict) -> bool:
-        """Only when both counted their tests. A suite that no longer loads counts as zero."""
+        """Fewer tests pass, or the check printed no count where the other one did.
+
+        A check that timed out or crashed has no count. A suite that no longer loads counts as
+        zero, and nothing is worse than a check that passed.
+        """
+        if self.passed or other.passed:
+            return other.passed and not self.passed
         if self.passing is None or other.passing is None:
-            return False
+            return self.passing is None and other.passing is not None
         return self.passing < other.passing
 
 
@@ -41,11 +47,11 @@ class PytestParser(OutputParser):
     _END = re.compile(r"(?m)^=+ (?:short test summary|warnings summary|\d+ )")
 
     def parse(self, output: str) -> Verdict | None:
-        summary = self._SUMMARY.search(output)
-        if summary is None:
+        # A test can print a summary of its own. The runner's comes last.
+        summaries = self._SUMMARY.findall(output)
+        if not summaries:
             return None
-        counts = {word.rstrip("s"): int(number) for number, word in
-                  re.findall(r"(\d+) ([a-z]+)", summary[1])}
+        passed = re.search(r"(\d+) passed", summaries[-1])
         heads = list(self._SECTION.finditer(output))
         failures = []
         for index, head in enumerate(heads):
@@ -53,22 +59,23 @@ class PytestParser(OutputParser):
             end = self._END.search(output, head.end(), stop)
             text = output[head.end():end.start() if end else stop].strip("\n")
             failures.append(Failure(head[1], text))
-        return Verdict(passed=False, output=output, passing=counts.get("passed", 0),
+        return Verdict(passed=False, output=output, passing=int(passed[1]) if passed else 0,
                        failures=tuple(failures))
 
 
 class CountParser(OutputParser):
     """Runners that print one summary line: jest, vitest, cargo."""
-    _PATTERNS = (re.compile(r"(?m)^\s*Tests:?\s.*?(\d+) passed"),
-                 re.compile(r"(?m)^\s*Tests:?\s+(?:\d+ failed)()(?!.*passed)"),
-                 re.compile(r"(?m)^test result: \w+\. (\d+) passed"))
+    _PASSED = (re.compile(r"(?m)^\s*Tests:?\s.*?(\d+) passed"),
+               re.compile(r"(?m)^test result: \w+\. (\d+) passed"))
+    _NONE_PASSED = re.compile(r"(?m)^\s*Tests:?\s+\d+ failed(?!.*passed)")
 
     def parse(self, output: str) -> Verdict | None:
-        for pattern in self._PATTERNS:
+        for pattern in self._PASSED:
             found = pattern.findall(output)
             if found:
-                return Verdict(passed=False, output=output,
-                               passing=sum(int(number or 0) for number in found))
+                return Verdict(passed=False, output=output, passing=sum(map(int, found)))
+        if self._NONE_PASSED.search(output):
+            return Verdict(passed=False, output=output, passing=0)
         return None
 
 

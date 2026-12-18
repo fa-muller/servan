@@ -13,7 +13,9 @@ from servan.canary.agent_trial import parse_bead
 from servan.canary.trial import BeadTrial
 from servan.cli.app import app
 from servan.config import GlobalConfig, ModelSpec, ProjectConfig, ProviderConfig
+from servan.config.project_config import RunConfig
 from servan.errors import ConfigError, MissingToolError, ProcessError
+from servan.team import ResolvedModel
 
 
 def _config() -> GlobalConfig:
@@ -24,6 +26,12 @@ def _config() -> GlobalConfig:
                 "local/new": ModelSpec(provider="ollama", id="qwen3-coder:14b")},
         profiles={"test": {"orchestrator": "local/coder", "engineer": "local/coder"}},
     )
+
+
+def _config_model() -> ResolvedModel:
+    config = _config()
+    spec = config.models["local/new"]
+    return ResolvedModel.from_spec("local/new", spec, config.providers[spec.provider])
 
 
 class Failing:
@@ -44,7 +52,7 @@ class FakeTrial(BeadTrial):
     def __init__(self, failing_ids: set[str]) -> None:
         self._failing = failing_ids
 
-    def trial(self, worktree, bead, model, role) -> bool:
+    def trial(self, worktree, bead, model, role, timeout) -> bool:
         return not (model.model_id in self._failing and bead.stem in {"b2", "b4"})
 
 
@@ -85,6 +93,29 @@ def test_incumbent_that_passes_nothing_proves_nothing(tmp_path):
     with pytest.raises(ConfigError, match="passes none of the golden beads"):
         CanaryRunner(_config(), AgentTrial(OpenCodeAgent(runner), runner), runner).run(
             tmp_path, ProjectConfig(profile="test"), "engineer", "local/new")
+
+
+def test_agent_and_check_get_the_time_limit_of_the_project(tmp_path):
+    _beads(tmp_path, ("b1",))
+    limits = []
+
+    class Timed:
+        def run(self, *argv, timeout=None, **_):
+            limits.append((argv[0], timeout))
+            return ""
+
+    project = ProjectConfig(profile="test", run=RunConfig(timeout_minutes=2))
+    CanaryRunner(_config(), AgentTrial(OpenCodeAgent(Timed()), Timed()), RecordingRunner()).run(
+        tmp_path, project, "engineer", "local/new")
+    assert limits == [("opencode", 120), ("sh", 120)] * 2
+
+
+def test_bead_that_runs_out_of_time_counts_as_failed(tmp_path):
+    runner = Failing("opencode", ProcessError("`opencode run` did not finish within 120s"))
+    bead = tmp_path / "b.md"
+    bead.write_text("Add a button.\n")
+    assert not AgentTrial(OpenCodeAgent(runner), runner).trial(
+        tmp_path, bead, _config_model(), "engineer", 120)
 
 
 def test_golden_bead_frontmatter_names_the_check(tmp_path):
