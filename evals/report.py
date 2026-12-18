@@ -1,20 +1,47 @@
 """Summarises raw results as markdown: uv run python evals/report.py evals/results/raw/*.jsonl"""
 from __future__ import annotations
 
-import json
+import glob
 import math
 import random
 import sys
 from collections import defaultdict
+from collections.abc import Callable, Iterable
 from pathlib import Path
 from statistics import mean, median
 
 import typer
+from pydantic import BaseModel, ConfigDict
 
 BASELINE = "opencode"
 RESAMPLES = 10_000
 
-type Runs = list[dict]
+
+class Run(BaseModel):
+    """One line of a results file. A run that hit the time limit has no token counts."""
+    model_config = ConfigDict(extra="ignore", frozen=True)
+
+    suite: str
+    model: str
+    task: str
+    arm: str
+    trial: int
+    outcome: str
+    solved: bool
+    passed: int
+    tests: int
+    claimed: bool = False
+    tokens_in: int | None = None
+    tokens_out: int | None = None
+    tokens_cached: int = 0
+
+    @property
+    def share(self) -> float:
+        return self.passed / self.tests
+
+    @property
+    def tokens_read(self) -> int | None:
+        return None if self.tokens_in is None else self.tokens_in + self.tokens_cached
 
 
 def interval(successes: int, runs: int) -> tuple[float, float]:
@@ -27,14 +54,15 @@ def interval(successes: int, runs: int) -> tuple[float, float]:
     return (centre - margin) / scale, (centre + margin) / scale
 
 
-def paired_difference(arm: Runs, baseline: Runs, key: str) -> tuple[float, float, float] | None:
+def paired_difference(arm: list[Run], baseline: list[Run],
+                      score: Callable[[Run], float]) -> tuple[float, float, float] | None:
     """Mean difference per (task, trial) pair, with a bootstrap interval over tasks."""
-    other = {(r["task"], r["trial"]): r for r in baseline}
+    other = {(run.task, run.trial): run for run in baseline}
     by_task: dict[str, list[float]] = defaultdict(list)
     for run in arm:
-        match = other.get((run["task"], run["trial"]))
+        match = other.get((run.task, run.trial))
         if match:
-            by_task[run["task"]].append(value(run, key) - value(match, key))
+            by_task[run.task].append(score(run) - score(match))
     if not by_task:
         return None
     # With one task there is nothing to resample but its trials.
@@ -46,54 +74,63 @@ def paired_difference(arm: Runs, baseline: Runs, key: str) -> tuple[float, float
             means[int(0.975 * RESAMPLES)])
 
 
-def value(run: dict, key: str) -> float:
-    return run["passed"] / run["tests"] if key == "share" else float(run[key])
+def typical(counts: Iterable[int | None]) -> str:
+    """The median of the runs that were counted."""
+    known = [count for count in counts if count is not None]
+    return f"{median(known):,.0f}" if known else "n/a"
 
 
-def tokens_read(run: dict) -> int:
-    return int(run.get("tokens_in", 0) + run.get("tokens_cached", 0))
-
-
-def table(runs: Runs) -> list[str]:
-    arms: dict[str, Runs] = defaultdict(list)
+def table(runs: list[Run]) -> list[str]:
+    arms: dict[str, list[Run]] = defaultdict(list)
     for run in runs:
-        arms[run["arm"]].append(run)
+        arms[run.arm].append(run)
     lines = ["| Arm | Runs | Solved (95% interval) | Hidden tests passed "
              "| Wrongly reported as done | Tokens read | Tokens written |",
              "|---|---|---|---|---|---|---|"]
     for arm, group in sorted(arms.items()):
-        solved = sum(r["solved"] for r in group)
+        solved = sum(run.solved for run in group)
         low, high = interval(solved, len(group))
-        false = sum(bool(r.get("claimed")) and not r["solved"] for r in group)
+        false = sum(run.claimed and not run.solved for run in group)
         lines.append(
             f"| {arm} | {len(group)} | {solved} ({low:.0%} to {high:.0%}) "
-            f"| {mean(value(r, 'share') for r in group):.0%} | {false} "
-            f"| {median(map(tokens_read, group)):,.0f} "
-            f"| {median(r.get('tokens_out', 0) for r in group):,.0f} |")
+            f"| {mean(run.share for run in group):.0%} | {false} "
+            f"| {typical(run.tokens_read for run in group)} "
+            f"| {typical(run.tokens_out for run in group)} |")
+    scores: tuple[tuple[str, Callable[[Run], float]], ...] = (
+        ("solved tasks", lambda run: float(run.solved)),
+        ("hidden tests passed", lambda run: run.share))
     for arm, group in sorted(arms.items()):
         if arm == BASELINE or BASELINE not in arms:
             continue
-        for key, label in (("solved", "solved tasks"), ("share", "hidden tests passed")):
-            difference = paired_difference(group, arms[BASELINE], key)
+        for label, score in scores:
+            difference = paired_difference(group, arms[BASELINE], score)
             if difference:
                 middle, low, high = (100 * x for x in difference)
                 lines += ["", f"{arm} against {BASELINE}, {label}: {middle:+.0f} points "
                           f"(95% interval {low:+.0f} to {high:+.0f})."]
-    timeouts = sum(r["outcome"] == "timeout" for r in runs)
+    timeouts = sum(run.outcome == "timeout" for run in runs)
     if timeouts:
         lines += ["", f"{timeouts} run(s) hit the time limit and count as unsolved."]
     return lines
 
 
+def result_files(pattern: str) -> list[Path]:
+    """PowerShell and cmd pass a wildcard on as it is."""
+    found = [Path(pattern)] if Path(pattern).is_file() else sorted(map(Path, glob.glob(pattern)))
+    if not found:
+        raise SystemExit(f"no results file matches {pattern}")
+    return found
+
+
 def main() -> None:
-    suites: dict[tuple[str, str], Runs] = defaultdict(list)
-    for name in sys.argv[1:]:
-        for line in Path(name).read_text(encoding="utf-8").splitlines():
-            run = json.loads(line)
-            suites[run["suite"], run["model"]].append(run)
+    suites: dict[tuple[str, str], list[Run]] = defaultdict(list)
+    for path in (path for pattern in sys.argv[1:] for path in result_files(pattern)):
+        for line in path.read_text(encoding="utf-8").splitlines():
+            run = Run.model_validate_json(line)
+            suites[run.suite, run.model].append(run)
     for (suite, model), runs in sorted(suites.items()):
-        graded = [r for r in runs if r["tests"]]
-        tasks = len({r["task"] for r in graded})
+        graded = [run for run in runs if run.tests]
+        tasks = len({run.task for run in graded})
         typer.echo(f"### {suite}, {model}\n\n{tasks} task(s), medians for tokens.\n")
         if graded:
             typer.echo("\n".join(table(graded)) + "\n")

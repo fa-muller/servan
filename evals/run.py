@@ -12,8 +12,10 @@ import re
 import shutil
 import subprocess
 import time
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
+from typing import Any
 
 import typer
 from providers import HOSTED, load_keys
@@ -27,6 +29,12 @@ EXERCISES_COMMIT = "7e0611e77b54e2dea774cdc0aa00cf9f7ed6144f"
 MINUTES = {"backlog": 90, "exercises": 25}
 INFRA_RETRIES = 2
 BACKLOG_TESTS = 93
+
+type Record = dict[str, Any]
+
+
+class DockerError(Exception):
+    """Docker could not run the container, or what ran in it broke."""
 
 
 def build_image() -> None:
@@ -94,11 +102,17 @@ def every_other_test(source: str) -> str:
                     if count % 2 == 0:
                         continue
                 kept.append(item)
-            node.body = kept
+            node.body = kept or [ast.Pass()]
     return ast.unparse(tree)
 
 
+def slug(model: str) -> str:
+    """The model as part of a file name or a container name."""
+    return re.sub(r"[^\w.-]", "_", model)
+
+
 def docker(*args: str, minutes: float, name: str) -> bool:
+    """Whether the container finished within its time. A container that fails is an error."""
     try:
         subprocess.run(["docker", "run", "--rm", "--name", name, "--memory", "6g", "--cpus", "2",
                         "--pids-limit", "512", *args],
@@ -107,44 +121,87 @@ def docker(*args: str, minutes: float, name: str) -> bool:
         subprocess.run(["docker", "kill", name], capture_output=True, check=False)
         return False
     except subprocess.CalledProcessError as exc:
-        typer.echo(f"{name}: {exc.stderr.decode(errors='replace')[-400:]}")
-        return False
+        raise DockerError(exc.stderr.decode(errors="replace").strip()[-400:]) from exc
     return True
 
 
-def trial(suite: str, name: str, task: Path, arm: str, model: str, number: int) -> dict:
-    record = {"suite": suite, "task": name, "arm": arm, "model": model, "trial": number}
-    for retry in range(INFRA_RETRIES + 1):
-        out = CACHE / "runs" / suite / model.replace("/", "_") / arm / f"{name}-{number}"
-        shutil.rmtree(out, ignore_errors=True)
-        out.mkdir(parents=True)
-        container = f"servan-eval-{suite}-{arm}-{name}-{number}"
-        hosted = HOSTED.get(model.partition("/")[0])
-        access = (["-e", hosted.key, "-e", f"MODEL_URL={hosted.base_url}",
-                   "-e", f"MODEL_KEY={hosted.key}"] if hosted else [])
-        finished = docker(*access, "-e", "SERVAN_RUN", "-e", "SERVAN_CONTEXT",
-                          "-v", f"{task / 'seen'}:/task:ro",
-                          "-v", f"{out}:/out", "-v", f"{ROOT / 'arm.py'}:/arm.py:ro",
-                          IMAGE, "python", "/arm.py", arm, model,
-                          minutes=MINUTES[suite], name=container)
-        if not finished or not (out / "arm.json").exists():
-            return record | {"outcome": "timeout", "solved": False, "passed": 0, "tests": 1}
-        record |= json.loads((out / "arm.json").read_text())
-        if not record["error"]:
-            break
-        typer.echo(f"{container}: provider error, {record['error'][:150]}")
-        time.sleep(60 * (retry + 1))
-    else:
-        return record | {"outcome": "infrastructure"}
-    docker("--network", "none", "-v", f"{out}:/out", "-v", f"{task / 'hidden'}:/hidden:ro",
-           "-v", f"{ROOT / 'grade.py'}:/grade.py:ro", IMAGE, "python", "/grade.py",
-           minutes=12, name=f"{container}-grade")
+def trial(suite: str, name: str, task: Path, arm: str, model: str, number: int) -> Record:
+    """One graded run. `infrastructure` means that it says nothing about the arm."""
+    record: Record = {"suite": suite, "task": name, "arm": arm, "model": model, "trial": number}
+    out = CACHE / "runs" / suite / slug(model) / arm / f"{name}-{number}"
+    container = f"servan-eval-{suite}-{slug(model)}-{arm}-{name}-{number}"
+    hosted = HOSTED.get(model.partition("/")[0])
+    access = (["-e", hosted.key, "-e", f"MODEL_URL={hosted.base_url}",
+               "-e", f"MODEL_KEY={hosted.key}"] if hosted else [])
+    try:
+        for retry in range(INFRA_RETRIES + 1):
+            shutil.rmtree(out, ignore_errors=True)
+            out.mkdir(parents=True, exist_ok=True)
+            # A file that could not be deleted must not pass for the result of this run.
+            for stale in ("arm.json", "grade.json"):
+                (out / stale).unlink(missing_ok=True)
+            finished = docker(*access, "-e", "SERVAN_RUN", "-e", "SERVAN_CONTEXT",
+                              "-v", f"{task / 'seen'}:/task:ro",
+                              "-v", f"{out}:/out", "-v", f"{ROOT / 'arm.py'}:/arm.py:ro",
+                              IMAGE, "python", "/arm.py", arm, model,
+                              minutes=MINUTES[suite], name=container)
+            if not finished:
+                return record | {"outcome": "timeout", "solved": False, "passed": 0, "tests": 1}
+            if not (out / "arm.json").exists():
+                raise DockerError("the container ended without a result")
+            record |= json.loads((out / "arm.json").read_text(encoding="utf-8"))
+            if not record["error"]:
+                break
+            typer.echo(f"{container}: provider error, {record['error'][:150]}")
+            if retry < INFRA_RETRIES:
+                time.sleep(60 * (retry + 1))
+        else:
+            return record | {"outcome": "infrastructure"}
+        graded = docker("--network", "none", "-v", f"{out}:/out",
+                        "-v", f"{task / 'hidden'}:/hidden:ro",
+                        "-v", f"{ROOT / 'grade.py'}:/grade.py:ro", IMAGE, "python", "/grade.py",
+                        minutes=12, name=f"{container}-grade")
+        if not graded:
+            raise DockerError("the hidden tests did not finish in the grading container")
+    except DockerError as exc:
+        return record | {"outcome": "infrastructure", "error": f"docker: {exc}"}
     expected = int((task / "expected").read_text())
     grades = out / "grade.json"
-    results = json.loads(grades.read_text()) if grades.exists() else {}
+    results = json.loads(grades.read_text(encoding="utf-8")) if grades.exists() else {}
     return record | {"outcome": "graded", "passed": sum(results.values()),
                      "tests": expected, "solved": sum(results.values()) == expected,
                      "failed": sorted(test for test, ok in results.items() if not ok)}
+
+
+def select(tasks: dict[str, Path], names: str | None) -> dict[str, Path]:
+    """The tasks named in a comma separated list, or all of them."""
+    if not names:
+        return tasks
+    wanted = names.split(",")
+    unknown = [name for name in wanted if name not in tasks]
+    if unknown:
+        raise SystemExit(f"unknown task {', '.join(unknown)}; the suite has {', '.join(tasks)}")
+    return {name: tasks[name] for name in wanted}
+
+
+def run_plan(plan: list[tuple[str, str, int]], tasks: dict[str, Path], suite: str, model: str,
+             jobs: int) -> Iterator[Record]:
+    """The records worth keeping, as the runs finish."""
+    with ThreadPoolExecutor(jobs) as pool:
+        futures = {pool.submit(trial, suite, name, tasks[name], arm, model, number):
+                   (name, arm, number) for name, arm, number in plan}
+        for future in as_completed(futures):
+            name, arm, number = futures[future]
+            try:
+                record = future.result()
+            except Exception as exc:
+                # The other runs cost money and are still on their way.
+                typer.echo(f"dropped {name} {arm} #{number}: {exc!r}")
+                continue
+            if record["outcome"] == "infrastructure":
+                typer.echo(f"dropped {name} {arm} #{number}: {record['error'][:200]}")
+                continue
+            yield record
 
 
 def main() -> None:
@@ -165,31 +222,22 @@ def main() -> None:
         parser.error(f"{hosted.key} is not set; fill it in .env")
     if not args.no_build:
         build_image()
-    tasks = prepare(args.suite)
-    if args.tasks:
-        tasks = {name: tasks[name] for name in args.tasks.split(",")}
+    tasks = select(prepare(args.suite), args.tasks)
     RAW.mkdir(parents=True, exist_ok=True)
     label = f"-{args.label}" if args.label else ""
-    path = RAW / f"{args.suite}-{args.model.replace('/', '_')}{label}.jsonl"
-    done = ({(r["task"], r["arm"], r["trial"]) for r in map(json.loads, path.open())}
-            if path.exists() else set())
+    path = RAW / f"{args.suite}-{slug(args.model)}{label}.jsonl"
+    lines = path.read_text(encoding="utf-8").splitlines() if path.exists() else []
+    done = {(r["task"], r["arm"], r["trial"]) for r in map(json.loads, lines)}
     # Interleave the arms, so that a slow hour at the provider hits all of them.
     plan = [(name, arm, number) for number in range(1, args.trials + 1) for name in tasks
             for arm in arms if (name, arm, number) not in done]
     typer.echo(f"{len(plan)} runs to do, {len(done)} already in {path.name}")
-    with ThreadPoolExecutor(args.jobs) as pool:
-        futures = [pool.submit(trial, args.suite, name, tasks[name], arm, args.model, number)
-                   for name, arm, number in plan]
-        for future in as_completed(futures):
-            record = future.result()
-            if record["outcome"] == "infrastructure":
-                typer.echo(f"dropped {record['task']} {record['arm']}: {record['error'][:200]}")
-                continue
-            with path.open("a", encoding="utf-8", newline="\n") as handle:
-                handle.write(json.dumps(record) + "\n")
-            typer.echo(f"{record['task']:<22} {record['arm']:<15} #{record['trial']} "
-                  f"{record['passed']}/{record['tests']} claimed={record.get('claimed')} "
-                  f"{record.get('seconds', 0):.0f}s")
+    for record in run_plan(plan, tasks, args.suite, args.model, args.jobs):
+        with path.open("a", encoding="utf-8", newline="\n") as handle:
+            handle.write(json.dumps(record) + "\n")
+        typer.echo(f"{record['task']:<22} {record['arm']:<15} #{record['trial']} "
+                   f"{record['passed']}/{record['tests']} claimed={record.get('claimed')} "
+                   f"{record.get('seconds', 0):.0f}s")
 
 
 if __name__ == "__main__":

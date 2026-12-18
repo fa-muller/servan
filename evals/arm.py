@@ -7,6 +7,7 @@ import shutil
 import subprocess
 import sys
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 from servan.agents import AgentError
@@ -22,6 +23,19 @@ BASE_URL, KEY = os.environ.get("MODEL_URL"), os.environ.get("MODEL_KEY", "")
 # OpenCode gets a large window. servan has to manage with half of it.
 AGENT_CONTEXT, AGENT_OUTPUT = 131_072, 32_768
 SERVAN_CONTEXT = int(os.environ.get("SERVAN_CONTEXT") or 65_536)
+
+
+@dataclass(frozen=True, slots=True)
+class Outcome:
+    """What an arm says about its own run. The hidden tests decide whether it is right.
+
+    `error` is trouble at the model's server: the run says nothing about the arm and is repeated.
+    `crashed` is the arm's own failure: the run is graded as it stands.
+    """
+    claimed: bool
+    usage: Usage
+    error: str = ""
+    crashed: str = ""
 
 
 def sh(*argv: str, stdin: str = "", ok: bool = True) -> subprocess.CompletedProcess[str]:
@@ -41,23 +55,23 @@ def prompt(tasks: list[str], check: str) -> str:
             "which has to pass when you are done.")
 
 
-def opencode(tasks: list[str], check: str, model: str) -> tuple[bool, Usage, str]:
+def opencode(tasks: list[str], check: str, model: str) -> Outcome:
     result = sh("opencode", "run", "--pure", "--auto", "--format", "json", "--model", model,
                 stdin=prompt(tasks, check), ok=False)
     try:
-        return result.returncode == 0, parse_events(result.stdout).usage, ""
+        usage = parse_events(result.stdout).usage
     except AgentError as exc:
-        return False, Usage(), str(exc)
+        return Outcome(False, Usage(), error=str(exc))
+    return Outcome(result.returncode == 0, usage,
+                   crashed=result.stderr[-300:] if result.returncode else "")
 
 
-def opencode_split(tasks: list[str], check: str, model: str) -> tuple[bool, Usage, str]:
+def opencode_split(tasks: list[str], check: str, model: str) -> Outcome:
     """A fresh session per task: what servan does, without its checks and retries."""
-    usage, claimed, errors = Usage(), True, []
-    for task in tasks:
-        ok, used, error = opencode([task], check, model)
-        usage, claimed = usage + used, claimed and ok
-        errors += [error] if error else []
-    return claimed, usage, "; ".join(errors)
+    runs = [opencode([task], check, model) for task in tasks]
+    return Outcome(all(run.claimed for run in runs), sum((run.usage for run in runs), Usage()),
+                   "; ".join(run.error for run in runs if run.error),
+                   "; ".join(run.crashed for run in runs if run.crashed))
 
 
 def register_model(model: str) -> None:
@@ -72,7 +86,21 @@ def register_model(model: str) -> None:
             "context": AGENT_CONTEXT, "output": AGENT_OUTPUT}}}}}}))
 
 
-def servan(tasks: list[str], check: str, model: str) -> tuple[bool, Usage, str]:
+def provider_error(returncode: int, stderr: str, url: str | None) -> str:
+    """The message of `servan run` if it stopped because the model's server failed.
+
+    servan exits with 1 and names the address it called. OpenCode reports the same trouble as an
+    error event, and both are repeated. Every other exit of servan is servan's own doing.
+    """
+    start = stderr.rfind("servan: ")
+    if returncode != 1 or start < 0 or not url:
+        return ""
+    message = stderr[start:].strip()
+    named = f"{url.rstrip('/')}/chat/completions" in message
+    return message[:300] if named and not message.startswith("servan: unexpected error") else ""
+
+
+def servan(tasks: list[str], check: str, model: str) -> Outcome:
     provider, _, name = model.partition("/")
     CONFIG.mkdir(parents=True, exist_ok=True)
     kind = (f'kind = "openai-compatible"\nbase_url = "{BASE_URL}"\napi_key_env = "{KEY}"'
@@ -105,8 +133,10 @@ def servan(tasks: list[str], check: str, model: str) -> tuple[bool, Usage, str]:
             shutil.copy(log, OUT / log.name)
     usage = sum((Usage(r["tokens_in"], r["tokens_out"], r["tokens_cached"], r["cost"])
                  for r in runs), Usage())
-    error = "" if result.returncode in (0, 6) else result.stderr[-300:]
-    return result.returncode == 0, usage, error
+    error = provider_error(result.returncode, result.stderr, BASE_URL)
+    # 6 is a task left undone, which servan reports itself.
+    crashed = "" if error or result.returncode in (0, 6) else result.stderr[-300:]
+    return Outcome(result.returncode == 0, usage, error, crashed)
 
 
 ARMS = {"opencode": opencode, "opencode-split": opencode_split, "servan": servan}
@@ -123,15 +153,18 @@ def main() -> None:
     if BASE_URL and arm != "servan":
         register_model(model)
     start = time.monotonic()
-    claimed, usage, error = ARMS[arm](tasks, check, model)
+    outcome = ARMS[arm](tasks, check, model)
+    usage = outcome.usage
     seconds = time.monotonic() - start
     visible = sh("sh", "-c", check, ok=False).returncode == 0
     shutil.copytree(WORK, OUT / "work", ignore=shutil.ignore_patterns(
         ".git", "__pycache__", ".pytest_cache", ".opencode", "node_modules"))
     (OUT / "arm.json").write_text(json.dumps({
-        "claimed": claimed, "visible": visible, "seconds": round(seconds, 1), "error": error,
+        "claimed": outcome.claimed, "visible": visible, "seconds": round(seconds, 1),
+        "error": outcome.error, "crashed": outcome.crashed,
         "tokens_in": usage.tokens_in, "tokens_out": usage.tokens_out,
         "tokens_cached": usage.tokens_cached, "cost": usage.cost}))
 
 
-main()
+if __name__ == "__main__":
+    main()

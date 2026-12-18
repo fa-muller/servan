@@ -17,13 +17,19 @@ def main() -> None:
         "*_test.py"))
     shutil.copytree("/hidden", grade / "hidden")
     report = grade / "report.xml"
-    subprocess.run([sys.executable, "-m", "pytest", "-q", "--import-mode=importlib",
-                    "--continue-on-collection-errors",
-                    f"--junitxml={report}", "--rootdir", str(grade / "hidden"),
-                    str(grade / "hidden")], cwd=grade, check=False, timeout=600,
-                   env={"PYTHONPATH": str(grade / "project"),
-                        "PATH": "/usr/local/bin:/usr/bin:/bin"})
     results: dict[str, bool] = {}
+    try:
+        subprocess.run([sys.executable, "-m", "pytest", "-q", "--import-mode=importlib",
+                        "--continue-on-collection-errors",
+                        f"--junitxml={report}", "--rootdir", str(grade / "hidden"),
+                        str(grade / "hidden")], cwd=grade, check=False, timeout=600,
+                       env={"PYTHONPATH": str(grade / "project"),
+                            "PATH": "/usr/local/bin:/usr/bin:/bin"})
+    except subprocess.TimeoutExpired:
+        # Code that never returns has failed its tests. A container that dies here would look
+        # like a broken grader, and the run would be repeated instead of counted.
+        Path("/out/grade.json").write_text("{}")
+        return
     for case in ET.parse(report).iter("testcase"):
         bad = any(case.find(tag) is not None for tag in ("failure", "error"))
         if case.get("classname"):  # a file that cannot be loaded is reported without one
@@ -31,4 +37,5 @@ def main() -> None:
     Path("/out/grade.json").write_text(json.dumps(results, indent=1))
 
 
-main()
+if __name__ == "__main__":
+    main()
