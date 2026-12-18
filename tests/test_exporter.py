@@ -3,7 +3,6 @@
 The fixtures were captured from OpenCode v1.18.15 and are replayed by a local server.
 """
 import json
-import socket
 import threading
 import urllib.request
 from http.server import BaseHTTPRequestHandler, HTTPServer
@@ -118,6 +117,12 @@ def test_samples_count_beads_of_every_status():
     assert samples[series("servan_beads", status="closed")] == 0
 
 
+def test_beads_in_a_status_servan_does_not_know_are_still_counted():
+    samples = collect_samples([], [TaskRecord(id="1", status="deferred"), TaskRecord(id="2")])
+    assert samples[series("servan_beads", status="deferred")] == 1
+    assert samples[series("servan_beads", status="unknown")] == 1
+
+
 def test_render_is_sorted_prometheus_text():
     registry = MetricsRegistry()
     registry.publish({series("servan_sessions_active", role="b", project="C:\\p"): 1,
@@ -148,12 +153,13 @@ def test_server_exposes_the_registry():
         server.stop()
 
 
-def test_cli_watch_exits_2_when_the_port_is_taken(cfg_dir):
-    with socket.socket() as blocker:
-        blocker.bind(("127.0.0.1", 0))
-        blocker.listen()
-        port = str(blocker.getsockname()[1])
-        result = CliRunner().invoke(app, ["watch", "--port", port,
+def test_cli_watch_exits_2_when_another_watch_has_the_port(cfg_dir):
+    other = MetricsServer(MetricsRegistry(), "127.0.0.1", 0)
+    other.start()
+    try:
+        result = CliRunner().invoke(app, ["watch", "--port", str(other.port),
                                           "--server", "http://127.0.0.1:1"])
+    finally:
+        other.stop()
     assert result.exit_code == 2
     assert "cannot bind metrics port" in result.output

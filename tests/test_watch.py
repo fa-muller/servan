@@ -121,12 +121,38 @@ def test_source_names_the_fix_when_the_server_is_down(tmp_path):
         OpenCodeSessionSource("http://127.0.0.1:1", {}, tmp_path, timeout=0.5).sessions()
 
 
+def test_server_address_that_is_no_url_is_a_watch_error(tmp_path):
+    with pytest.raises(WatchError, match="not-a-url"):
+        OpenCodeSessionSource("not-a-url", {}, tmp_path).sessions()
+
+
+def test_answer_that_breaks_off_is_a_failed_poll(tmp_path):
+    class Handler(BaseHTTPRequestHandler):
+        def do_GET(self):
+            self.send_response(200)
+            self.send_header("Transfer-Encoding", "chunked")
+            self.end_headers()
+            self.wfile.write(b"400\r\n[")
+
+        def log_message(self, *args):
+            pass
+
+    server = HTTPServer(("127.0.0.1", 0), Handler)
+    threading.Thread(target=server.serve_forever, daemon=True).start()
+    try:
+        with pytest.raises(WatchError, match="cannot poll"):
+            OpenCodeSessionSource(f"http://127.0.0.1:{server.server_port}", {}, tmp_path).sessions()
+    finally:
+        server.shutdown()
+
+
 @pytest.fixture
 def recording_server():
     """Answers like OpenCode and records each request; `fail_on` makes one path break."""
     class Handler(BaseHTTPRequestHandler):
         calls: list = []  # noqa: RUF012
         fail_on = None
+        created = b'{"id": "ses_new"}'
 
         def _answer(self):
             length = int(self.headers.get("Content-Length") or 0)
@@ -138,7 +164,7 @@ def recording_server():
             self.send_response(200)
             self.end_headers()
             if self.command == "POST" and self.path.startswith("/session?"):
-                self.wfile.write(b'{"id": "ses_new"}')
+                self.wfile.write(self.created)
 
         do_POST = do_DELETE = _answer
 
@@ -169,6 +195,14 @@ def test_failed_respawn_keeps_the_old_session(recording_server):
     with pytest.raises(WatchError, match="respawn of s1 stopped at POST"):
         OpenCodeSessionControl(url).respawn(_session(9_000), "note")
     assert all(method != "DELETE" for method, *_ in handler.calls)
+
+
+def test_respawn_stops_when_opencode_does_not_name_the_new_session(recording_server):
+    url, handler = recording_server
+    handler.created = b""
+    with pytest.raises(WatchError, match="respawn of s1 stopped"):
+        OpenCodeSessionControl(url).respawn(_session(9_000), "note")
+    assert [method for method, *_ in handler.calls] == ["POST", "POST"]
 
 
 def test_cli_watch_once_reports_actions(cfg_dir, monkeypatch):

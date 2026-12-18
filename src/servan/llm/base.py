@@ -23,7 +23,7 @@ class Message(BaseModel):
 
 
 class Completion(BaseModel):
-    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
+    model_config = ConfigDict(frozen=True)
 
     text: str
     usage: Usage = Usage()

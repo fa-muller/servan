@@ -68,6 +68,22 @@ def test_errors_carry_the_reason(tmp_path, answer):
         OpenCodeAgent(Replies(answer)).work("x", tmp_path, MODEL)
 
 
+@pytest.mark.parametrize(("error", "reason"), [
+    ('"rate limited"', "rate limited"), ('{"name": "APIError", "data": null}', "APIError"),
+    ("null", "unknown error"), ("[1]", r"\[1\]")])
+def test_error_in_a_shape_servan_does_not_know_is_still_an_error(tmp_path, error, reason):
+    output = events("half an answer") + f'\n{{"type": "error", "error": {error}}}'
+    with pytest.raises(AgentError, match=reason):
+        OpenCodeAgent(Replies(output)).work("x", tmp_path, MODEL)
+
+
+def test_step_with_empty_fields_keeps_its_tokens(tmp_path):
+    step = {"type": "step_finish", "part": {"cost": None, "tokens": {
+        "input": 5, "output": 1, "reasoning": None, "cache": None}}}
+    reply = OpenCodeAgent(Replies(json.dumps(step))).work("x", tmp_path, MODEL)
+    assert reply.usage == Usage(5, 1, 0, 0.0)
+
+
 def test_agent_votes_get_a_second_chance():
     vote = json.dumps({"agent": "someone", "lane": "x", "verdict": "approve", "blocking": False,
                        "steelman_against": "none", "confidence": 0.5})

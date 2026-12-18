@@ -1,43 +1,56 @@
 """The lines `opencode run --format json` prints, as far as servan needs them."""
 from __future__ import annotations
 
-from pydantic import BaseModel, ValidationError
+from pydantic import BaseModel, Field, JsonValue, ValidationError, ValidationInfo, field_validator
 
 from ..llm.usage import Usage
 from .base import AgentError, AgentReply
 
 
-class _Cache(BaseModel):
+class _Line(BaseModel):
+    """OpenCode writes `null` where it has nothing to say. The default stands in for it."""
+
+    @field_validator("*", mode="before")
+    @classmethod
+    def _default_for_null(cls, value: object, info: ValidationInfo) -> object:
+        field = cls.model_fields[info.field_name or ""]
+        if value is None and not field.is_required():
+            return field.get_default(call_default_factory=True)
+        return value
+
+
+class _Cache(_Line):
     read: int = 0
     write: int = 0
 
 
-class _Tokens(BaseModel):
+class _Tokens(_Line):
     input: int = 0
     output: int = 0
     reasoning: int = 0
     cache: _Cache = _Cache()
 
 
-class _Part(BaseModel):
+class _Part(_Line):
     text: str = ""
     tokens: _Tokens = _Tokens()
     cost: float = 0.0
 
 
-class _ErrorData(BaseModel):
+class _ErrorData(_Line):
     message: str = ""
 
 
-class _Error(BaseModel):
+class _Error(_Line):
     name: str = "unknown error"
     data: _ErrorData = _ErrorData()
 
 
-class _Event(BaseModel):
+class _Event(_Line):
     type: str
     part: _Part = _Part()
-    error: _Error = _Error()
+    # An error in a shape servan does not know has to stay an error.
+    error: _Error | JsonValue = Field(default=_Error(), union_mode="left_to_right")
 
 
 def parse_events(output: str) -> AgentReply:
@@ -61,8 +74,8 @@ def error_in(output: str) -> str | None:
     return next((_reason(event.error) for event in _events(output) if event.type == "error"), None)
 
 
-def _reason(error: _Error) -> str:
-    return error.data.message or error.name
+def _reason(error: _Error | JsonValue) -> str:
+    return error.data.message or error.name if isinstance(error, _Error) else str(error)
 
 
 def _events(output: str) -> list[_Event]:

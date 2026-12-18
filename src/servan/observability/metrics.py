@@ -1,6 +1,7 @@
 """Prometheus text exposition over the standard library's HTTP server."""
 from __future__ import annotations
 
+import sys
 import threading
 from collections import Counter
 from collections.abc import Iterable, Mapping
@@ -38,8 +39,9 @@ def collect_samples(sessions: Iterable[AgentSession],
         if session.fill is not None:
             key = series("servan_context_fill_ratio", **labels)
             samples[key] = max(samples.get(key, 0), session.fill)
-    counts = Counter(task.status for task in tasks)
-    for status in TaskStatus:
+    # bd knows more statuses than servan works with, and a project can add its own.
+    counts = Counter(task.status or "unknown" for task in tasks)
+    for status in sorted({*map(str, TaskStatus), *counts}):
         add(counts[status], "servan_beads", status=status)
     return samples
 
@@ -65,6 +67,11 @@ class MetricsRegistry:
         return "\n".join(lines) + "\n"
 
 
+class _OwnPortServer(HTTPServer):
+    # With SO_REUSEADDR, Windows lets a second process listen on a port that is in use.
+    allow_reuse_address = sys.platform != "win32"
+
+
 class MetricsServer:
     """Serves GET /metrics from a background thread."""
 
@@ -84,7 +91,7 @@ class MetricsServer:
             def log_message(self, *args: object) -> None:
                 pass
 
-        self._server = HTTPServer((host, port), Handler)
+        self._server = _OwnPortServer((host, port), Handler)
         self.port = self._server.server_port
 
     def start(self) -> None:

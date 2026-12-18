@@ -14,8 +14,10 @@ _log = get_logger("watch.daemon")
 
 MAX_FAILED_POLLS = 3
 
-_CHECKPOINT_NOTE = ("Context warden: {reason}. Write a progress note of at most 200 tokens "
-                    "on this bead and commit your work as `wip:`.")
+# Nobody is sent this note. The session on the bead may read it, or the one that replaces it.
+_CHECKPOINT_NOTE = ("Context warden: {reason} in a session working on this bead, and at the hard "
+                    "limit the session is replaced. If that session is you, write a progress note "
+                    "of at most 200 tokens on this bead and commit your work as `wip:`.")
 _REBOOT_NOTE = ("The previous session on this task was replaced ({reason}). "
                 "Resume bead {bead}: run `bd show {bead}`, read its notes and linked pages, "
                 "check `git log` for `wip:` commits, then continue.")

@@ -24,12 +24,14 @@ def delta(text=None, reason=None):
 @pytest.fixture
 def server():
     class Handler(BaseHTTPRequestHandler):
-        answer, status, requests = b"", 200, []
+        answer, status, requests, extra = b"", 200, [], {}
 
         def do_POST(self):
             length = int(self.headers["Content-Length"])
             self.requests.append((dict(self.headers), json.loads(self.rfile.read(length))))
             self.send_response(self.status)
+            for name, value in self.extra.items():
+                self.send_header(name, value)
             self.end_headers()
             self.wfile.write(self.answer)
 
@@ -66,11 +68,22 @@ def test_length_limit_is_reported(server):
 @pytest.mark.parametrize(("status", "answer", "reason"), [
     (500, b"model crashed", "answered 500: model crashed"),
     (200, sse(delta("half an ans")), "in the middle"),
-    (200, b"data: {broken\n\n", "unexpected answer")])
+    (200, b"data: {broken\n\n", "unexpected answer.*Invalid JSON[^{]*$"),
+    (200, b'{"error": {"message": "insufficient balance", "code": 402}}', "insufficient balance"),
+    (200, sse(delta("half"), {"error": {"message": "upstream overloaded"}}), "upstream overloaded"),
+    (200, sse({"error": "rate limited"}), "rate limited")])
 def test_bad_answers_raise(server, status, answer, reason):
     handler, provider = server
     handler.status, handler.answer = status, answer
     with pytest.raises(LlmError, match=reason):
+        OpenAIChatModel(provider, "m").complete(ASK, 5)
+
+
+def test_connection_that_breaks_inside_a_chunk_is_an_llm_error(server):
+    handler, provider = server
+    handler.extra = {"Transfer-Encoding": "chunked"}
+    handler.answer = b"400\r\n" + sse(delta("half"))
+    with pytest.raises(LlmError, match="broke"):
         OpenAIChatModel(provider, "m").complete(ASK, 5)
 
 

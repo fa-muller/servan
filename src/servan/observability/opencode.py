@@ -5,19 +5,26 @@ directory the server was started in, so watching a project always passes its own
 """
 from __future__ import annotations
 
+import http.client
 import json
 import pathlib
-import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Mapping
 from typing import Any
 
-from pydantic import ValidationError
+from pydantic import BaseModel, ValidationError
 
 from ..config.model_spec import ModelSpec
 from .base import SessionControl, SessionSource, WatchError
 from .session import AgentSession
+
+# ValueError covers an address that is no URL and a body that is not JSON.
+_NO_ANSWER = (OSError, ValueError, http.client.HTTPException)
+
+
+class _Created(BaseModel):
+    id: str
 
 
 class OpenCodeSessionSource(SessionSource):
@@ -77,7 +84,7 @@ class OpenCodeSessionSource(SessionSource):
     def _get(self, path: str) -> Any:
         try:
             return _request("GET", self._base, path, self._directory, timeout=self._timeout)
-        except (OSError, json.JSONDecodeError) as exc:
+        except _NO_ANSWER as exc:
             raise WatchError(f"cannot poll the OpenCode server at {self._base} ({exc}); "
                              "is `opencode serve` running?") from exc
 
@@ -90,12 +97,17 @@ class OpenCodeSessionControl(SessionControl):
     def respawn(self, session: AgentSession, note: str) -> None:
         old = f"/session/{session.session_id}"
         self._send("POST", f"{old}/abort", session)
-        created = self._send("POST", "/session", session,
-                             {"title": f"warden respawn: {session.role or 'default agent'}"})
+        answer = self._send("POST", "/session", session,
+                            {"title": f"warden respawn: {session.role or 'default agent'}"})
+        try:
+            created = _Created.model_validate(answer)
+        except ValidationError as exc:
+            raise WatchError(f"respawn of {session.session_id} stopped: OpenCode did not name the "
+                             "new session; this OpenCode version may not be supported") from exc
         prompt: dict[str, Any] = {"parts": [{"type": "text", "text": note}]}
         if session.role:
             prompt["agent"] = session.role
-        self._send("POST", f"/session/{created['id']}/prompt_async", session, prompt)
+        self._send("POST", f"/session/{created.id}/prompt_async", session, prompt)
         # Last, so a failure above still leaves the old transcript to recover from.
         self._send("DELETE", old, session)
 
@@ -103,7 +115,7 @@ class OpenCodeSessionControl(SessionControl):
               body: dict[str, Any] | None = None) -> Any:
         try:
             return _request(method, self._base, path, session.directory, body, self._timeout)
-        except (OSError, json.JSONDecodeError) as exc:
+        except _NO_ANSWER as exc:
             raise WatchError(f"respawn of {session.session_id} stopped at "
                              f"{method} {path}: {exc}") from exc
 
