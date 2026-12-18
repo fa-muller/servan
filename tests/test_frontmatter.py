@@ -1,12 +1,43 @@
-"""Markdown files with a head: task files and golden beads."""
-import pytest
+"""Markdown files with a head: how it is split and written, and what task files make of it."""
+from datetime import date
 
+import pytest
+import yaml
+
+from servan import frontmatter
 from servan.canary.agent_trial import DEFAULT_CHECK, parse_bead
 from servan.errors import ConfigError
 from servan.tasks import Task
 
 HEAD = "---\nrole: data-engineer\ncheck: make a\n---\n# Title\n\nBody\n"
 READERS = pytest.mark.parametrize("read", [Task.from_file, parse_bead], ids=["task", "bead"])
+
+
+@pytest.mark.parametrize("text", [
+    "---\na: 1\n---\nbody\n", "---\na: 1\n---", "---\n---\nbody", "---\na: 1\n--- \n\n---\nrule\n"])
+def test_text_with_a_head_is_put_together_again_as_it_was(text):
+    document = frontmatter.split(text)
+    assert document.head is not None
+    assert document.with_head(document.head) + document.body == text
+
+
+def test_text_without_a_head_is_all_body():
+    for text in ("", "just text\n", "----\nfour dashes are a rule\n", "text\n---\nlater\n"):
+        document = frontmatter.split(text)
+        assert (document.head, document.body, document.fields()) == (None, text, {})
+
+
+@pytest.mark.parametrize("title", ["Status", "Write 1 to answer.txt", "Council: customer rows",
+                                   "true", "No", "12 reports", 'She said "no" # twice',
+                                   "- a list?", "Zürich & Genève", "Zürich und Genève", " padded "])
+def test_page_head_holds_any_title_and_quotes_only_where_yaml_needs_it(title):
+    lines = frontmatter.page_head("meeting", title, date(2026, 8, 7))
+    document = frontmatter.split("\n".join([*lines, "", "# Text"]))
+    assert document.fields() == {"type": "meeting", "title": title,
+                                 "timestamp": date(2026, 8, 7), "status": "current"}
+    assert document.fields() == yaml.safe_load("\n".join(lines[1:-1]))
+    quoted = lines[2].startswith('title: "')
+    assert quoted != (title in ("Status", "Write 1 to answer.txt", "Zürich und Genève"))
 
 
 def test_byte_order_mark_does_not_hide_the_frontmatter(tmp_path):
@@ -30,7 +61,7 @@ def test_file_that_is_not_utf8_says_how_to_save_it(tmp_path, read):
 def test_frontmatter_without_its_closing_line_is_refused(tmp_path, read, text):
     path = tmp_path / "t.md"
     path.write_text(text)
-    with pytest.raises(ConfigError, match="unterminated frontmatter"):
+    with pytest.raises(ConfigError, match=r"invalid frontmatter: opened .* never closed"):
         read(path)
 
 

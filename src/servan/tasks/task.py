@@ -5,11 +5,11 @@ import re
 from dataclasses import dataclass
 from pathlib import Path
 
-from pydantic import BaseModel, ConfigDict
+from pydantic import BaseModel, ConfigDict, ValidationError
 
-from ..errors import ConfigError
-from ..ledger.base import TaskRecord
-from .frontmatter import read_frontmatter
+from .. import frontmatter
+from ..errors import ConfigError, first_error
+from ..ledger.task_record import TaskRecord
 
 DEFAULT_ROLE = "engineer"
 ROLE_LABEL = "role:"
@@ -54,6 +54,18 @@ class Task:
     @classmethod
     def from_file(cls, path: Path) -> Task:
         """Markdown, with `role` and `check` in optional frontmatter."""
-        head, body = read_frontmatter(path, _Head)
+        try:
+            # Editors on Windows put a byte order mark first, which would hide the opening line.
+            text = path.read_text(encoding="utf-8-sig").strip()
+        except UnicodeDecodeError as exc:
+            raise ConfigError(f"{path} is not UTF-8; save it as UTF-8 and run again") from exc
+        try:
+            document = frontmatter.split(text)
+            head = _Head.model_validate(document.fields())
+        except frontmatter.FrontmatterError as exc:
+            raise ConfigError(f"{path}: invalid frontmatter: {exc}") from exc
+        except ValidationError as exc:
+            raise ConfigError(f"{path}: invalid frontmatter: {first_error(exc)}") from exc
+        body = document.body.strip()
         title = body.partition("\n")[0].lstrip("# ").strip() if body else path.stem
         return cls(path.stem, title, body, head.role, head.check)

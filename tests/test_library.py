@@ -49,7 +49,7 @@ def read_lock(root):
 
 
 def test_loader_enumerates_agents_and_skills(library_dir):
-    loader = LibraryLoader()
+    loader = LibraryLoader(library_dir)
     assert list(loader.agents()) == ["math-sme"]
     assert list(loader.skills()) == ["react-quality"]
 
@@ -79,7 +79,7 @@ def test_library_agent_goes_into_the_folder_the_project_uses(cfg_dir, library_di
     SyncService(clock=FixedClock()).sync(lib_project)
     assert "model: ollama/qwen2.5-coder:7b" in (
         lib_project / ".opencode/agents/engineer.md").read_text()
-    LibraryService(LibraryLoader()).remove(lib_project, "math-sme")
+    LibraryService(LibraryLoader(library_dir)).remove(lib_project, "math-sme")
     assert not (lib_project / ".opencode/agents/math-sme.md").exists()
 
 
@@ -92,7 +92,7 @@ def test_library_agent_without_a_model_line_gets_one(cfg_dir, library_dir, lib_p
 
 def test_library_agent_with_an_unclosed_head_is_a_config_error(cfg_dir, library_dir, lib_project):
     (library_dir / "agents/math-sme.md").write_text("---\nmode: all\nYou are the math SME.\n")
-    with pytest.raises(ConfigError, match=r"math-sme.*never closes"):
+    with pytest.raises(ConfigError, match=r"math-sme.*never closed"):
         SyncService(clock=FixedClock()).sync(lib_project)
 
 
@@ -164,7 +164,7 @@ def test_add_is_idempotent_and_validates(library_dir, tmp_path):
     root = tmp_path / "proj"
     root.mkdir()
     (root / ".servan.toml").write_text('profile = "test"\n')
-    service = LibraryService(LibraryLoader())
+    service = LibraryService(LibraryLoader(library_dir))
     service.add(root, "math-sme")
     first = (root / ".servan.toml").read_text()
     assert 'extra_agents = ["math-sme"]' in first
@@ -187,7 +187,7 @@ def test_add_never_writes_a_file_it_cannot_edit_safely(library_dir, tmp_path, te
     root.mkdir()
     (root / ".servan.toml").write_text(text)
     with pytest.raises(ConfigError, match=r"\.servan\.toml") as failure:
-        LibraryService(LibraryLoader()).add(root, "math-sme")
+        LibraryService(LibraryLoader(library_dir)).add(root, "math-sme")
     assert "\n" not in str(failure.value)
     assert (root / ".servan.toml").read_text() == text
 
@@ -197,7 +197,7 @@ def test_add_keeps_the_rest_of_the_file_and_a_multi_line_list(library_dir, tmp_p
     root.mkdir()
     (root / ".servan.toml").write_text(
         'profile = "test"  # ours\n\n[team]\nextra_agents = [\n  "qa",\n]\n\n[run]\nattempts = 3\n')
-    LibraryService(LibraryLoader()).add(root, "math-sme")
+    LibraryService(LibraryLoader(library_dir)).add(root, "math-sme")
     data = tomllib.loads((root / ".servan.toml").read_text())
     assert data == {"profile": "test", "team": {"extra_agents": ["math-sme", "qa"]},
                     "run": {"attempts": 3}}
@@ -206,7 +206,7 @@ def test_add_keeps_the_rest_of_the_file_and_a_multi_line_list(library_dir, tmp_p
 
 @pytest.mark.parametrize("name", ["../../escaped", "a/b", "a\\b", "..", ".", ""])
 def test_new_items_need_a_name_that_is_a_single_folder_name(library_dir, name):
-    service = LibraryService(LibraryLoader())
+    service = LibraryService(LibraryLoader(library_dir))
     before = sorted(library_dir.parent.rglob("*"))
     for create in (service.new_agent, service.new_skill):
         with pytest.raises(ConfigError, match="name"):
@@ -215,7 +215,7 @@ def test_new_items_need_a_name_that_is_a_single_folder_name(library_dir, name):
 
 
 def test_remove_deletes_unmodified_install_keeps_modified(cfg_dir, library_dir, lib_project):
-    service = LibraryService(LibraryLoader())
+    service = LibraryService(LibraryLoader(library_dir))
     SyncService(clock=FixedClock()).sync(lib_project)
     path = lib_project / ".opencode/agent/math-sme.md"
     path.write_text(path.read_text() + "\nlocal tweak\n")
@@ -230,7 +230,7 @@ def test_remove_deletes_unmodified_install_keeps_modified(cfg_dir, library_dir, 
 
 
 def test_new_agent_scaffolds_and_refuses_overwrite(library_dir):
-    service = LibraryService(LibraryLoader())
+    service = LibraryService(LibraryLoader(library_dir))
     created = service.new_agent("qa-sme")
     assert created == library_dir / "agents/qa-sme.md"
     assert "mode: subagent" in created.read_text()

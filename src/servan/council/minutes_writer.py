@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import itertools
-import json
 import re
 from collections.abc import Iterator
 from datetime import datetime
@@ -10,6 +9,7 @@ from pathlib import Path
 
 from ..abstractions import Clock
 from ..files import write_text
+from ..frontmatter import page_head
 from .minutes import MeetingMinutes
 
 
@@ -30,12 +30,7 @@ class MinutesWriter:
 
 def _render(minutes: MeetingMinutes, date: datetime) -> str:
     lines = [
-        "---",
-        "type: meeting",
-        f"title: {json.dumps(f'Council: {minutes.topic}', ensure_ascii=False)}",
-        f"timestamp: {date:%Y-%m-%d}",
-        "status: current",
-        "---",
+        *page_head("meeting", f"Council: {minutes.topic}", date),
         "",
         f"# Council: {minutes.topic}",
         "",

@@ -102,7 +102,7 @@ def test_an_agent_file_with_an_unclosed_head_is_a_config_error(cfg_dir, project)
     agent = project / ".opencode/agent/engineer.md"
     content = "---\nmodel: x\nnever closed\n"
     agent.write_text(content)
-    with pytest.raises(ConfigError, match=r"engineer\.md.*never closes"):
+    with pytest.raises(ConfigError, match=r"engineer\.md.*never closed"):
         SyncService().sync(project)
     assert agent.read_text() == content and not (project / "opencode.json").exists()
 

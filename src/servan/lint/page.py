@@ -1,45 +1,22 @@
-"""Wiki pages and their frontmatter.
-
-OKF v0.1 requires only `type`. `status` and typed `links` are servan's own additions, which the
-spec allows because consumers have to tolerate unknown keys.
-"""
+"""A wiki page as the rules see it, and the links in its text."""
 from __future__ import annotations
 
 import pathlib
 import posixpath
 import re
-from datetime import date, datetime
-from typing import Literal
+from dataclasses import dataclass
 
-from pydantic import BaseModel, ConfigDict, Field
-
-
-class TypedLink(BaseModel):
-    model_config = ConfigDict(extra="forbid", frozen=True)
-
-    rel: Literal["supersedes", "extends", "contradicts", "relates"]
-    target: str
+from .okf_frontmatter import Frontmatter
 
 
-class Frontmatter(BaseModel):
-    model_config = ConfigDict(extra="allow", frozen=True)
-
-    type: str = Field(min_length=1)
-    title: str | None = None
-    tags: tuple[str, ...] = ()
-    timestamp: datetime | date | str | None = None
-    status: Literal["current", "draft", "superseded"] | None = None
-    links: tuple[TypedLink, ...] = ()
-
-
-class WikiPage(BaseModel):
-    model_config = ConfigDict(frozen=True, arbitrary_types_allowed=True)
-
+@dataclass(frozen=True, slots=True)
+class WikiPage:
+    """`frontmatter` is None when the head is missing or invalid; `problem` then says why."""
     path: pathlib.Path
     page_id: str
     frontmatter: Frontmatter | None
     body: str
-    problem: str = Field(default="", description="what is wrong with the frontmatter, if known")
+    problem: str = ""
 
 
 _FENCED = re.compile(r"(?ms)^[ \t]*(`{3,}|~{3,}).*?(?:^[ \t]*\1[ \t]*$|\Z)")

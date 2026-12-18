@@ -7,7 +7,9 @@ from datetime import UTC, datetime
 
 from ..abstractions import Clock
 from ..files import write_text
-from ..ledger.base import TaskLedger, TaskRecord, TaskStatus
+from ..frontmatter import page_head
+from ..ledger.base import TaskLedger
+from ..ledger.task_record import TaskRecord, TaskStatus
 from .snapshot import Section, StatusSnapshot
 
 SECTION_LIMIT = 20
@@ -35,12 +37,7 @@ class StatusService:
     def write(self, root: pathlib.Path) -> pathlib.Path:
         snapshot = self.collect()
         lines = [
-            "---",
-            "type: status",
-            "title: Status",
-            f"timestamp: {snapshot.generated:%Y-%m-%d}",
-            "status: current",
-            "---",
+            *page_head("status", "Status", snapshot.generated),
             "",
             "# Status",
             "",

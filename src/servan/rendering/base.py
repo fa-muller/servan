@@ -7,12 +7,12 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
+from .. import frontmatter
 from ..config.project_config import ProjectConfig
 from ..errors import ConfigError
 from ..files import write_text
 from ..team.resolver import Team
 
-_FRONTMATTER = re.compile(r"\A---\n(?:.*?\n)?---[ \t]*(?:\n|\Z)", re.DOTALL)
 _MODEL_LINE = re.compile(r"(?m)^model:.*$")
 
 
@@ -47,22 +47,18 @@ def text_artifact(path: pathlib.Path, content: str, summary: str) -> Artifact:
     return Artifact(path, summary, lambda: write_text(path, content))
 
 
-def split_frontmatter(text: str) -> tuple[str, str]:
-    match = _FRONTMATTER.match(text)
-    return (text[:match.end()], text[match.end():]) if match else ("", text)
-
-
 def with_model(text: str, qualified_id: str, source: str) -> tuple[str, str]:
     """The frontmatter with its `model:` line set or added, and the body after it."""
-    frontmatter, body = split_frontmatter(text)
-    line = f"model: {qualified_id}"
-    if not frontmatter:
-        if text.startswith("---"):
-            raise ConfigError(f"{source} opens its frontmatter with `---` and never closes it; "
-                              "add the closing line")
+    try:
+        document = frontmatter.split(text)
+    except frontmatter.FrontmatterError as exc:
+        raise ConfigError(f"{source}: invalid frontmatter: {exc}") from exc
+    line, head = f"model: {qualified_id}", document.head
+    if head is None:
         # OpenCode accepts a prompt without a head, but would run it with its default model.
-        return f"---\n{line}\n---\n", text
-    if _MODEL_LINE.search(frontmatter):
-        return _MODEL_LINE.sub(lambda _: line, frontmatter), body
-    head, closing, rest = frontmatter.rpartition("---")
-    return f"{head}{line}\n{closing}{rest}", body
+        document, head = frontmatter.Document("", text), ""
+    if _MODEL_LINE.search(head):
+        head = _MODEL_LINE.sub(lambda _: line, head)
+    else:
+        head += f"{line}\n"
+    return document.with_head(head), document.body

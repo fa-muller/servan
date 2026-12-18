@@ -4,13 +4,14 @@ from __future__ import annotations
 import pathlib
 from collections.abc import Sequence
 
-import yaml
 from pydantic import ValidationError
 
+from .. import frontmatter
 from ..logging_setup import get_logger
 from .base import LintRule
 from .finding import Finding
-from .page import Frontmatter, WikiPage
+from .okf_frontmatter import Frontmatter
+from .page import WikiPage
 from .rules import ALL_RULES
 
 _log = get_logger("lint.engine")
@@ -42,30 +43,24 @@ class LintEngine:
     def _load(root: pathlib.Path, path: pathlib.Path) -> WikiPage:
         text = path.read_text(encoding="utf-8")
         page_id = path.relative_to(root).with_suffix("").as_posix()
-        frontmatter, body, problem = _split_frontmatter(text)
-        return WikiPage(path=path, page_id=page_id, frontmatter=frontmatter, body=body,
-                        problem=problem)
+        head, body, problem = _read(text)
+        return WikiPage(path, page_id, head, body, problem)
 
 
-def _split_frontmatter(text: str) -> tuple[Frontmatter | None, str, str]:
+def _read(text: str) -> tuple[Frontmatter | None, str, str]:
     """Frontmatter, body, and what is wrong when the frontmatter is there but invalid."""
-    lines = text.splitlines()
-    if not lines or lines[0].strip() != "---":
+    try:
+        document = frontmatter.split(text)
+    except frontmatter.FrontmatterError as exc:
+        return None, text, f"it is {exc}"
+    if document.head is None:
         return None, text, ""
-    for index in range(1, len(lines)):
-        if lines[index].strip() == "---":
-            body = "\n".join(lines[index + 1:])
-            try:
-                data = yaml.safe_load("\n".join(lines[1:index]))
-            except yaml.YAMLError:
-                return None, body, "it is not valid YAML"
-            if not isinstance(data, dict):
-                return None, body, "it is not a mapping of keys to values"
-            try:
-                return Frontmatter.model_validate(data), body, ""
-            except ValidationError as exc:
-                return None, body, _first_problem(exc)
-    return None, text, ""
+    try:
+        return Frontmatter.model_validate(document.fields()), document.body, ""
+    except frontmatter.FrontmatterError as exc:
+        return None, document.body, f"it is {exc}"
+    except ValidationError as exc:
+        return None, document.body, _first_problem(exc)
 
 
 def _first_problem(exc: ValidationError) -> str:

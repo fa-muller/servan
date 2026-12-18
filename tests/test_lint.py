@@ -92,6 +92,14 @@ def test_invalid_frontmatter_is_reported_with_its_cause(tmp_path, frontmatter, e
     assert ("`type`" in finding.message) == ("type" in expected)
 
 
+def test_head_that_is_never_closed_is_named_as_that(tmp_path):
+    (tmp_path / "wiki").mkdir()
+    (tmp_path / "wiki/index.md").write_text("---\ntype: note\n\n# Text\n", encoding="utf-8")
+    (finding,) = LintEngine().run(tmp_path)
+    assert finding.message == ("missing or invalid frontmatter: it is opened with `---` and never "
+                               "closed; add the closing line")
+
+
 @pytest.mark.parametrize("target", ["old.md", "old", "wiki/modules/old", "../modules/old.md"])
 def test_superseded_pages_are_found_however_the_link_is_written(tmp_path, target):
     write_page(tmp_path, "wiki/index.md", "type: overview",

@@ -1,17 +1,15 @@
 """Runs OpenCode without its interface."""
 from __future__ import annotations
 
-import re
 from pathlib import Path
 
+from .. import frontmatter
 from ..abstractions import ProcessRunner
 from ..errors import ConfigError, MissingToolError, ProcessError
 from ..library.layout import agent_files
 from ..team.resolved_model import ResolvedModel
 from .base import AgentError, AgentReply, CodingAgent
 from .opencode_events import error_in, parse_events
-
-_SUBAGENT = re.compile(r"(?m)^mode:\s*subagent\s*$")
 
 
 class OpenCodeAgent(CodingAgent):
@@ -37,8 +35,16 @@ class OpenCodeAgent(CodingAgent):
 def _has_role(cwd: Path, role: str) -> bool:
     paths = agent_files(cwd, role)
     for path in paths:
-        if _SUBAGENT.search(path.read_text(encoding="utf-8")):
+        if _mode(path) == "subagent":
             # OpenCode would fall back to its default agent and only mention it on stderr.
             raise ConfigError(f"{path.name} has `mode: subagent`, which cannot run on its own; "
                               "change it to `mode: all`")
     return bool(paths)
+
+
+def _mode(path: Path) -> object:
+    """From the head only. A prompt may well contain the words `mode: subagent`."""
+    try:
+        return frontmatter.split(path.read_text(encoding="utf-8")).fields().get("mode")
+    except frontmatter.FrontmatterError:
+        return None  # OpenCode reads the file next and reports what is wrong with it
