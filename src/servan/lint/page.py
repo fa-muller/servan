@@ -8,7 +8,7 @@ from __future__ import annotations
 import pathlib
 import posixpath
 import re
-from datetime import date
+from datetime import date, datetime
 from typing import Literal
 
 from pydantic import BaseModel, ConfigDict, Field
@@ -27,7 +27,7 @@ class Frontmatter(BaseModel):
     type: str = Field(min_length=1)
     title: str | None = None
     tags: tuple[str, ...] = ()
-    timestamp: date | str | None = None
+    timestamp: datetime | date | str | None = None
     status: Literal["current", "draft", "superseded"] | None = None
     links: tuple[TypedLink, ...] = ()
 
@@ -39,17 +39,27 @@ class WikiPage(BaseModel):
     page_id: str
     frontmatter: Frontmatter | None
     body: str
+    problem: str = Field(default="", description="what is wrong with the frontmatter, if known")
 
 
-_BODY_LINK = re.compile(r"\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+_FENCED = re.compile(r"(?ms)^[ \t]*(`{3,}|~{3,}).*?(?:^[ \t]*\1[ \t]*$|\Z)")
+_INLINE_CODE = re.compile(r"(`+).+?\1")
+_BODY_LINK = re.compile(r"(?<!!)\[[^\]]*\]\(([^)\s]+)(?:\s+\"[^\"]*\")?\)")
+_SCHEME = re.compile(r"[a-zA-Z][a-zA-Z0-9+.-]*:")
+PAGE_SUFFIXES = ("", ".md")
 
 
 def body_link_targets(body: str) -> list[str]:
-    """Internal link targets, without their fragments."""
+    """Targets that can only mean a page, without their fragments.
+
+    Images, code and links to other kinds of files are not the wiki's to judge.
+    """
+    prose = _INLINE_CODE.sub("", _FENCED.sub("", body))
     targets: list[str] = []
-    for match in _BODY_LINK.finditer(body):
+    for match in _BODY_LINK.finditer(prose):
         target = match.group(1).split("#", 1)[0]
-        if target and not target.startswith(("http://", "https://", "mailto:")):
+        if (target and not _SCHEME.match(target)
+                and posixpath.splitext(target)[1] in PAGE_SUFFIXES):
             targets.append(target)
     return targets
 

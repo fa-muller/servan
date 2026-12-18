@@ -31,7 +31,8 @@ class BeadsLedger(TaskLedger):
         self._bd("update", task_id, "--status", "open", "--assignee", "")
 
     def close(self, task_id: str, reason: str) -> None:
-        self._bd("close", task_id, "--reason", reason)
+        # On stdin, where neither a shell nor a .cmd shim of bd gets to interpret the text.
+        self._bd("close", task_id, "--reason-file", "-", stdin=reason)
 
     def block(self, task_id: str, note: str) -> None:
         self._bd("update", task_id, "--status", "blocked", "--append-notes", note)
@@ -49,11 +50,12 @@ class BeadsLedger(TaskLedger):
             raise LedgerError(f"unexpected output from `bd {' '.join(args)} --json`: "
                               f"{exc.errors()[0]['msg']}") from exc
 
-    def _bd(self, *args: str) -> str:
+    def _bd(self, *args: str, stdin: str = "") -> str:
         try:
-            return self._runner.run("bd", *args, "--json", cwd=self._root)
+            return self._runner.run("bd", *args, "--json", cwd=self._root, stdin=stdin)
         except MissingToolError as exc:
             raise LedgerError("`bd` not found; install Beads "
                               "(github.com/gastownhall/beads)") from exc
         except ProcessError as exc:
-            raise LedgerError(str(exc)) from exc
+            # bd follows its error with several lines of hints.
+            raise LedgerError(str(exc).strip().partition("\n")[0]) from exc

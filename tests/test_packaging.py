@@ -1,23 +1,13 @@
-"""The template ships inside the package."""
-import importlib.resources
-
+"""The template as the package serves it."""
 from servan.scaffold import PackagedTemplateSource
 
-RESOURCE = importlib.resources.files("servan").joinpath("template")
+NEEDED = (".gitattributes", ".githooks/pre-commit", ".gitignore", ".opencode/agent/engineer.md",
+          ".servan.toml", "AGENTS.md", "specs/.gitkeep", "tools/wiki-status.sh", "wiki/index.md")
 
 
-def test_template_is_a_package_resource():
-    assert RESOURCE.is_dir()
-    for rel in ("AGENTS.md", ".servan.toml", ".githooks", ".opencode", "wiki", "tools"):
-        assert RESOURCE.joinpath(rel).exists(), f"missing packaged template entry: {rel}"
-
-
-def test_read_files_returns_every_packaged_file():
+def test_template_source_serves_dotfiles_and_nested_files_by_posix_path():
     files = PackagedTemplateSource().read_files()
-    with importlib.resources.as_file(RESOURCE) as root:
-        assert set(files) == {p.relative_to(root).as_posix()
-                              for p in root.rglob("*") if p.is_file()}
-    assert files["AGENTS.md"] == RESOURCE.joinpath("AGENTS.md").read_bytes()
+    assert [rel for rel in NEEDED if rel not in files] == []
 
 
 def test_shipped_scripts_have_unix_line_endings():

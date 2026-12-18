@@ -6,10 +6,20 @@ from dataclasses import dataclass
 from enum import StrEnum
 
 from ..abstractions import ProcessRunner
+from ..config.loader import read_utf8
 from ..errors import ProcessError
+from ..files import write_text
 from ..logging_setup import get_logger
-from ..survey import SurveyCollector
-from .base import HOOKS_DIR, ScaffoldError, TemplateSource, write_template_file
+from ..survey import DEFAULT_OUT, SurveyCollector
+from .base import (
+    HOOKS_DIR,
+    ScaffoldError,
+    TemplateSource,
+    init_ledger,
+    is_executable,
+    mark_executable,
+    write_template_file,
+)
 
 _log = get_logger("scaffold.init")
 
@@ -54,12 +64,15 @@ class InitService:
             actions.append(InitAction(ActionKind.RUN, "bd init"))
         hooks = self._hooks_path(root)
         if hooks is None:
-            actions.append(InitAction(ActionKind.GIT, "core.hooksPath", f"set to {HOOKS_DIR}"))
+            stopped = _hooks_in_use(root)
+            warning = f"; {', '.join(stopped)} in .git/hooks will no longer run" if stopped else ""
+            actions.append(InitAction(ActionKind.GIT, "core.hooksPath",
+                                      f"set to {HOOKS_DIR}{warning}"))
         else:
             actions.append(InitAction(ActionKind.KEEP, "core.hooksPath", f"already {hooks}"))
         if scan:
             actions.append(InitAction(ActionKind.RUN, "servan survey",
-                                      "raw/survey/inventory.{md,json}"))
+                                      f"{DEFAULT_OUT.as_posix()}/inventory.{{md,json}}"))
         return actions
 
     def apply(self, root: pathlib.Path, *, scan: bool = False,
@@ -81,15 +94,19 @@ class InitService:
                     self._init_ledger(root)
                 case ActionKind.GIT, _:
                     self._set_hooks_path(root, HOOKS_DIR)
+        mark_executable(self._runner, root, [action.path for action in actions
+                                             if action.kind is ActionKind.CREATE
+                                             and is_executable(action.path)])
         if report is not None:
-            self._survey.write(report, root / "raw/survey")
+            self._survey.write(report, root / DEFAULT_OUT)
         _log.info("init %s: %d actions", root, len(actions))
         return actions
 
     @staticmethod
     def _file_action(root: pathlib.Path, rel: str, content: bytes) -> InitAction:
         if not (root / rel).exists():
-            return InitAction(ActionKind.CREATE, rel)
+            return InitAction(ActionKind.CREATE, rel,
+                              "staged as executable" if is_executable(rel) else "")
         if rel == "AGENTS.md":
             if (root / ADOPTED_AGENTS).exists():
                 return InitAction(ActionKind.KEEP, ADOPTED_AGENTS, "already adopted")
@@ -105,11 +122,7 @@ class InitService:
 
     def _init_ledger(self, root: pathlib.Path) -> None:
         own_hooks = self._hooks_path(root)
-        try:
-            # Without the flag bd appends its own section to AGENTS.md.
-            self._runner.run("bd", "init", "--skip-agents", cwd=root)
-        except ProcessError as exc:
-            raise ScaffoldError(f"`bd init` failed ({exc}); install Beads first") from exc
+        init_ledger(self._runner, root)
         if own_hooks:  # bd has just replaced them with its own
             self._set_hooks_path(root, own_hooks)
 
@@ -123,15 +136,24 @@ class InitService:
         self._runner.run("git", "config", "core.hooksPath", value, cwd=root)
 
 
+def _hooks_in_use(root: pathlib.Path) -> list[str]:
+    """Hooks in git's own folder, which it stops reading once core.hooksPath is set."""
+    folder = root / ".git" / "hooks"
+    if not folder.is_dir():
+        return []
+    return sorted(path.name for path in folder.iterdir()
+                  if path.is_file() and path.suffix != ".sample")
+
+
 def _missing_ignores(template: bytes, target: pathlib.Path) -> list[str]:
-    existing = target.read_text(encoding="utf-8").splitlines()
+    existing = read_utf8(target).splitlines()
     return [line for line in template.decode().splitlines()
             if line.strip() and not line.startswith("#") and line not in existing]
 
 
 def _append_gitignore(path: pathlib.Path, template: bytes) -> None:
     missing = _missing_ignores(template, path)
-    text = path.read_bytes().decode()
+    text = read_utf8(path)
     eol = "\r\n" if "\r\n" in text else "\n"
     if GITIGNORE_MARKER in text:
         text = text.replace(GITIGNORE_MARKER, eol.join([GITIGNORE_MARKER, *missing]), 1)
@@ -139,4 +161,4 @@ def _append_gitignore(path: pathlib.Path, template: bytes) -> None:
         if text and not text.endswith("\n"):
             text += eol
         text += eol.join(["", GITIGNORE_MARKER, *missing, ""])
-    path.write_bytes(text.encode())
+    write_text(path, text)

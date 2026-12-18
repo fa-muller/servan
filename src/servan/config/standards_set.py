@@ -4,6 +4,7 @@ from __future__ import annotations
 from pydantic import BaseModel, ConfigDict
 
 SectionValue = str | bool | list[str]
+STANDARDS_FILE = "STANDARDS.md"
 
 
 class StandardsSet(BaseModel):

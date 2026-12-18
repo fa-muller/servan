@@ -64,6 +64,7 @@ from ..run import (
 )
 from ..scaffold import InitService, PackagedTemplateSource, ScaffoldService
 from ..status import StatusService
+from ..survey import DEFAULT_OUT as DEFAULT_SURVEY
 from ..survey import SurveyCollector
 from ..tasks import Task
 from ..team import Team, TeamResolver
@@ -171,10 +172,10 @@ def init(project: Project = HERE,
 def survey(project: Project = HERE,
            out: Annotated[pathlib.Path, typer.Option(
                "--out", help="Output folder, relative to the project.")]
-           = pathlib.Path("raw/survey")) -> None:
+           = DEFAULT_SURVEY) -> None:
     """Take inventory of a repository. Uses no model and no network."""
     collector = SurveyCollector(SubprocessRunner(), SystemClock())
-    markdown, data = collector.write(collector.collect(project), project / out)
+    markdown, data = collector.write(collector.collect(project, out), project / out)
     typer.echo(f"wrote {markdown} and {data}")
 
 

@@ -3,16 +3,18 @@ from __future__ import annotations
 
 import fnmatch
 import pathlib
+import tomllib
 
 from ..abstractions import ProcessRunner
 from ..config.loader import ConfigLoader
 from ..config.standards_loader import StandardsLoader
-from ..config.standards_set import SectionValue
+from ..config.standards_set import STANDARDS_FILE, SectionValue
 from ..errors import ConfigError
 from ..files import project_files, read_source
 from ..lint import Finding, Severity
 
-LINTER_CONFIGS = ("{}.toml", ".{}.toml", "{}.config.*", ".{}rc*", "{}.json*")
+LINTER_CONFIGS = ("{}.toml", ".{}.toml", "{}.config.*", ".{}rc*", "{}.json*", "{}.ini", ".{}",
+                  ".{}.yml", ".{}.yaml")
 
 
 class CheckService:
@@ -37,7 +39,8 @@ class CheckService:
         exclude = _as_list(forbidden.get("exclude_paths"))
         findings = []
         for rel in project_files(root, self._runner):
-            if not _matches(rel, include) or _matches(rel, exclude):
+            # STANDARDS.md lists the literals, so it would always fail its own rule.
+            if rel == STANDARDS_FILE or not _matches(rel, include) or _matches(rel, exclude):
                 continue
             for number, line in enumerate((read_source(root / rel) or "").splitlines(), 1):
                 findings += [Finding("forbidden-literal", root / rel,
@@ -70,10 +73,15 @@ def _as_list(value: SectionValue | None) -> list[str]:
 
 
 def _matches(rel: str, patterns: list[str]) -> bool:
-    return any(fnmatch.fnmatch(rel, pattern) for pattern in patterns)
+    # Not fnmatch.fnmatch, which ignores case on Windows only.
+    return any(fnmatch.fnmatchcase(rel, pattern) for pattern in patterns)
 
 
 def _linter_configured(root: pathlib.Path, linter: str) -> bool:
     if any(next(root.glob(pattern.format(linter)), None) for pattern in LINTER_CONFIGS):
         return True
-    return f"[tool.{linter}" in (read_source(root / "pyproject.toml") or "")
+    try:
+        tools = tomllib.loads(read_source(root / "pyproject.toml") or "").get("tool", {})
+    except tomllib.TOMLDecodeError:
+        return False
+    return isinstance(tools, dict) and linter in tools

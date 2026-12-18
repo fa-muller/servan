@@ -66,7 +66,8 @@ class ConfigLoader:
 def read_layer(path: pathlib.Path) -> dict[str, Any]:
     data = _read_toml(path)
     version = data.pop("schema", None)
-    if version != SCHEMA_VERSION:
+    # By type as well, because TOML's `true` equals 1 in Python.
+    if type(version) is not int or version != SCHEMA_VERSION:
         raise ConfigError(f"{path}: expected `schema = {SCHEMA_VERSION}`, found {version!r}")
     return data
 
@@ -77,10 +78,20 @@ def first_error(exc: ValidationError) -> str:
     return f"invalid value at '{location}': {error['msg']}"
 
 
+def read_utf8(path: pathlib.Path) -> str:
+    """The text as it is on disk. Editors on Windows like to save as UTF-16 or with a mark."""
+    try:
+        text = path.read_bytes().decode()
+    except UnicodeDecodeError:
+        text = None
+    if text is None or text.startswith("\ufeff"):
+        raise ConfigError(f"{path} is not plain UTF-8; save it as UTF-8 without a byte order mark")
+    return text
+
+
 def _read_toml(path: pathlib.Path) -> dict[str, Any]:
     try:
-        with open(path, "rb") as handle:
-            return tomllib.load(handle)
+        return tomllib.loads(read_utf8(path))
     except FileNotFoundError as exc:
         raise ConfigError(f"missing {path}; copy a starting point from examples/config") from exc
     except tomllib.TOMLDecodeError as exc:

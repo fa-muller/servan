@@ -7,7 +7,7 @@ from fakes import FixedClock
 from typer.testing import CliRunner
 
 from servan.cli.app import app
-from servan.errors import ProcessError
+from servan.errors import ConfigError, MissingToolError, ProcessError
 from servan.scaffold import InitService, PackagedTemplateSource, ScaffoldError
 from servan.survey import SurveyCollector
 
@@ -33,6 +33,8 @@ class FakeGit:
                 return ""
             case ("bd", "init", "--skip-agents"):
                 self.hooks_path = ".beads/hooks"
+                return ""
+            case ("git", "update-index", "--add", "--chmod=+x", "--", *_):
                 return ""
         raise ProcessError(f"unexpected command: {argv}")
 
@@ -133,3 +135,49 @@ def test_scan_also_runs_survey(repo):
     inventory = json.loads((repo / "raw/survey/inventory.json").read_text(encoding="utf-8"))
     assert inventory["file_tree"] == [".gitignore", "AGENTS.md", "src/app.py"]
     assert any("survey" in a.path for a in plan)
+
+
+def test_new_hook_and_script_are_staged_as_executable(repo):
+    runner = FakeGit()
+    plan = service(runner).apply(repo)
+    assert ("git", "update-index", "--add", "--chmod=+x", "--",
+            ".githooks/pre-commit", "tools/wiki-status.sh") in runner.calls
+    assert "create .githooks/pre-commit (staged as executable)" in lines(plan)
+    again = FakeGit(".githooks")
+    service(again).apply(repo)
+    assert not any(argv[:2] == ("git", "update-index") for argv in again.calls)
+
+
+def test_plan_names_the_hooks_that_stop_running(repo):
+    (repo / ".git/hooks").mkdir()
+    (repo / ".git/hooks/pre-commit").write_text("#!/bin/sh\n")
+    (repo / ".git/hooks/pre-push.sample").write_text("#!/bin/sh\n")
+    plan = lines(service(FakeGit()).plan(repo, with_ledger=False))
+    assert plan[-1] == ("git core.hooksPath (set to .githooks; pre-commit in .git/hooks "
+                        "will no longer run)")
+    (repo / ".git/hooks/pre-commit").unlink()
+    plan = lines(service(FakeGit()).plan(repo, with_ledger=False))
+    assert plan[-1] == "git core.hooksPath (set to .githooks)"
+
+
+@pytest.mark.parametrize("raw", ["*.pyc\n".encode("utf-16"), b"\xef\xbb\xbf*.pyc\n"])
+def test_gitignore_in_another_encoding_stops_before_anything_is_written(repo, raw):
+    (repo / ".gitignore").write_bytes(raw)
+    with pytest.raises(ConfigError, match="UTF-8"):
+        service(FakeGit()).apply(repo)
+    assert not (repo / "wiki").exists() and (repo / ".gitignore").read_bytes() == raw
+
+
+@pytest.mark.parametrize(("error", "hint"), [
+    (MissingToolError("`bd` not found on PATH"), "install Beads"),
+    (ProcessError("`bd init` failed (1): database is locked\nmore"), "database is locked")])
+def test_a_failed_bd_init_says_what_went_wrong(repo, error, hint):
+    class NoLedger(FakeGit):
+        def run(self, *argv, cwd=None, **_):
+            if argv[0] == "bd":
+                raise error
+            return super().run(*argv, cwd=cwd)
+
+    with pytest.raises(ScaffoldError, match=hint) as failure:
+        service(NoLedger()).apply(repo)
+    assert "\n" not in str(failure.value) and "--no-bd" in str(failure.value)

@@ -12,14 +12,13 @@ from collections.abc import Callable
 from typing import Literal
 
 from ..abstractions import Clock
-from ..config.global_config import GlobalConfig
 from ..config.project_config import ProjectConfig
-from ..errors import ConfigError
 from ..files import write_text
+from ..library.layout import agent_file, skill_dir
 from ..library.loader import LibraryLoader
 from ..library.lockfile import LibraryLock, LockEntry, content_hash, folder_hash
 from ..team.resolver import Team
-from .base import Artifact, Renderer, has_model, set_model, split_frontmatter
+from .base import Artifact, Renderer, with_model
 
 PROVENANCE = "<!-- installed by servan from library:{name} -->"
 
@@ -29,8 +28,8 @@ class LibraryRenderer(Renderer):
         self._loader = loader
         self._clock = clock
 
-    def plan(self, team: Team, config: GlobalConfig, project: ProjectConfig,
-             root: pathlib.Path, *, force: bool = False) -> list[Artifact]:
+    def plan(self, team: Team, project: ProjectConfig, root: pathlib.Path, *,
+             force: bool = False) -> list[Artifact]:
         lock = LibraryLock.load(root)
         agents = [self._agent(root, lock, name, team[name].qualified_id, force)
                   for name in sorted(project.team.extra_agents)]
@@ -40,7 +39,7 @@ class LibraryRenderer(Renderer):
 
     def _agent(self, root: pathlib.Path, lock: LibraryLock, name: str,
                qualified_id: str, force: bool) -> Artifact:
-        path = root / ".opencode/agent" / f"{name}.md"
+        path = agent_file(root, name)
         content = self._stamped(name, qualified_id)
         current = content_hash(path.read_text(encoding="utf-8")) if path.exists() else None
         return self._install(root, lock, "agent", name, path, current, content_hash(content),
@@ -48,7 +47,7 @@ class LibraryRenderer(Renderer):
 
     def _skill(self, root: pathlib.Path, lock: LibraryLock, name: str, force: bool) -> Artifact:
         source = self._loader.skill_source_dir(name)
-        target = root / ".opencode/skills" / name
+        target = skill_dir(root, name)
 
         def copy() -> None:
             if target.exists():
@@ -80,8 +79,6 @@ class LibraryRenderer(Renderer):
         return Artifact(path, f"{label} installed", install)
 
     def _stamped(self, name: str, qualified_id: str) -> str:
-        frontmatter, body = split_frontmatter(self._loader.agent_source(name))
-        if not has_model(frontmatter):
-            raise ConfigError(f"library agent '{name}' has no `model:` line in its frontmatter; "
-                              "add one and sync will fill in the profile's model")
-        return f"{set_model(frontmatter, qualified_id)}\n{PROVENANCE.format(name=name)}\n{body}"
+        frontmatter, body = with_model(self._loader.agent_source(name), qualified_id,
+                                       f"library agent '{name}'")
+        return f"{frontmatter}\n{PROVENANCE.format(name=name)}\n{body}"

@@ -15,8 +15,8 @@ class OkfConformanceRule(LintRule):
         findings: list[Finding] = []
         for page in sorted(pages, key=lambda p: p.page_id):
             if page.frontmatter is None or not page.frontmatter.type.strip():
-                findings.append(Finding(
-                    self.name, page.path,
-                    "missing or invalid frontmatter: OKF v0.1 requires a non-empty `type`",
-                    Severity.ERROR))
+                reason = page.problem or "OKF v0.1 requires a non-empty `type`"
+                findings.append(Finding(self.name, page.path,
+                                        f"missing or invalid frontmatter: {reason}",
+                                        Severity.ERROR))
         return findings

@@ -42,7 +42,8 @@ def _package_json(text: str) -> Manifest:
 
 
 def _requirements(text: str) -> Manifest:
-    return Manifest(_requirement_names(line for line in text.splitlines()
+    lines = (line.strip() for line in text.splitlines())
+    return Manifest(_requirement_names(line for line in lines
                                        if not line.startswith(("#", "-"))), [])
 
 

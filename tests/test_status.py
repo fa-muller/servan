@@ -95,6 +95,31 @@ def test_ledger_asks_bd_for_every_task(tmp_path):
     assert runner.commands == [("bd", "list", "--all", "--limit", "0", "--json")]
 
 
+def test_ledger_sends_the_closing_reason_on_stdin(tmp_path):
+    """Where no shell and no .cmd shim reads it. `bd update` has no such route for notes."""
+    sent = []
+
+    class Bd:
+        def run(self, *argv, cwd=None, stdin="", **_):
+            sent.append((argv, stdin))
+            return ""
+
+    BeadsLedger(tmp_path, Bd()).close("x-1", "2 passed & 100% done\nsecond line")
+    assert sent == [(("bd", "close", "x-1", "--reason-file", "-", "--json"),
+                     "2 passed & 100% done\nsecond line")]
+
+
+def test_ledger_error_is_the_first_line_of_what_bd_said(tmp_path):
+    class Bd:
+        def run(self, *argv, **_):
+            raise ProcessError("`bd list` failed (1): Error: no beads database found\n"
+                               "Hint: run 'bd where' to inspect\n      or set BEADS_DIR")
+
+    with pytest.raises(LedgerError) as error:
+        BeadsLedger(tmp_path, Bd()).tasks()
+    assert str(error.value) == "`bd list` failed (1): Error: no beads database found"
+
+
 @pytest.mark.parametrize("answer", ["not json", '{"unexpected": true}',
                                     ProcessError("unknown flag: --all")])
 def test_unusable_bd_answers_are_ledger_errors(tmp_path, answer):

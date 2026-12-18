@@ -12,11 +12,11 @@ from ..errors import ProcessError
 from ..files import is_test_file, project_files, read_source, write_text
 from ..logging_setup import get_logger
 from .manifests import PARSERS, parse_manifest
-from .report import FileSize, GitStats, SurveyReport, render_markdown
+from .report import MAX_TREE_DEPTH, FileSize, GitStats, SurveyReport, render_markdown
 
 _log = get_logger("survey.collector")
 
-MAX_TREE_DEPTH = 3
+DEFAULT_OUT = pathlib.Path("raw/survey")
 TOP_CHANGED = 20
 LARGEST = 10
 _MARKERS = re.compile(r"\b(TODO|FIXME)\b")
@@ -27,9 +27,12 @@ class SurveyCollector:
         self._runner = runner
         self._clock = clock
 
-    def collect(self, root: pathlib.Path) -> SurveyReport:
+    def collect(self, root: pathlib.Path, out_dir: pathlib.Path = DEFAULT_OUT) -> SurveyReport:
+        """`out_dir` is where the inventory goes, or the next run would count the last one."""
         root = root.resolve()
-        files = project_files(root, self._runner)
+        own = _folder_prefix(root, out_dir)
+        files = [rel for rel in project_files(root, self._runner)
+                 if own is None or not rel.startswith(own)]
         loc: Counter[str] = Counter()
         markers: Counter[str] = Counter()
         marker_files: dict[str, int] = {}
@@ -89,6 +92,14 @@ class SurveyCollector:
         changed = Counter(name.strip() for name in names.split("\0") if name.strip())
         return GitStats(commits=len(authors), contributors=len(set(authors)),
                         top_changed=[name for name, _ in _most_common(changed)[:TOP_CHANGED]])
+
+
+def _folder_prefix(root: pathlib.Path, folder: pathlib.Path) -> str | None:
+    """None for a folder outside the project, and for the project itself."""
+    full = (root / folder).resolve()
+    if full == root or not full.is_relative_to(root):
+        return None
+    return full.relative_to(root).as_posix() + "/"
 
 
 def _most_common(counts: Counter[str]) -> list[tuple[str, int]]:

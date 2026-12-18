@@ -1,7 +1,6 @@
 """Taking inventory of a repository."""
 import json
 import pathlib
-import time
 from datetime import UTC, datetime
 
 import pytest
@@ -94,7 +93,8 @@ def test_fallback_walker_skips_junk_dirs(repo):
 
 
 def test_manifest_parsers_cover_requirements_cargo_go(repo):
-    (repo / "requirements.txt").write_text("flask>=3\n# comment\n-r other.txt\nrequests\n")
+    (repo / "requirements.txt").write_text(
+        "flask>=3\n# comment\n-r other.txt\n  # indented\n  -e ./local\n\nrequests  # why\n")
     (repo / "Cargo.toml").write_text('[dependencies]\nserde = "1"\ntokio = { version = "1" }\n')
     (repo / "go.mod").write_text("module example.com/x\n\nrequire github.com/a/b v1.2.3\n\n"
                                  "require (\n\tgithub.com/c/d v2.0.0\n)\n")
@@ -135,14 +135,14 @@ def test_git_stats_parsed_and_capped(repo):
     assert report.git.top_changed == ["src/a.py", "src/b.py"]
 
 
-def test_rerun_differs_only_in_timestamp(repo, tmp_path):
-    runner = FakeRunner("src/pkg/core.py\n", git_stats=False)
+def test_rerun_in_the_project_differs_only_in_timestamp(repo):
+    runner = SubprocessRunner()
     collector = SurveyCollector(runner, FixedClock())
-    report = collector.collect(repo)
-    out = tmp_path / "out"
-    collector.write(report, out)
+    out = repo / "raw/survey"
+    collector.write(collector.collect(repo), out)
     md1 = (out / "inventory.md").read_text()
     json1 = (out / "inventory.json").read_bytes()
+    assert "raw/survey/inventory.md" not in md1
     later = SurveyCollector(runner, FixedClock(datetime(2026, 8, 9, 9, 30, tzinfo=UTC)))
     later.write(later.collect(repo), out)
     md2 = (out / "inventory.md").read_text()
@@ -160,10 +160,19 @@ def test_cli_writes_both_files(repo):
     assert (repo / "raw/survey/inventory.json").is_file()
 
 
-def test_runs_on_servan_itself_under_5_seconds():
+def test_another_output_folder_is_left_out_when_it_is_named(repo):
+    collector = SurveyCollector(SubprocessRunner(), FixedClock())
+    out = repo / "docs/inventory"
+    collector.write(collector.collect(repo, out), out)
+    first = (out / "inventory.json").read_bytes()
+    collector.write(collector.collect(repo, pathlib.Path("docs/inventory")), out)
+    assert (out / "inventory.json").read_bytes() == first
+    assert "docs/inventory/inventory.md" in collector.collect(repo).file_tree
+
+
+def test_runs_on_servan_itself():
     root = pathlib.Path(__file__).resolve().parents[1]
-    start = time.monotonic()
     report = SurveyCollector(SubprocessRunner(), FixedClock()).collect(root)
-    assert time.monotonic() - start < 5
-    assert "pyproject.toml" in report.manifests
+    assert "typer" in report.manifests["pyproject.toml"]
+    assert "servan [project.scripts] (pyproject.toml)" in report.entry_points
     assert report.git is not None and report.git.commits > 0

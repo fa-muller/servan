@@ -24,7 +24,7 @@ class StatusService:
         closed = [task for task in tasks if task.status == TaskStatus.CLOSED]
         pending = [task for task in tasks if task.status != TaskStatus.CLOSED]
         return StatusSnapshot(generated=self._clock.now(), sections=(
-            Section("backlog", "Backlog (p4)",
+            Section("backlog", f"Backlog (p{BACKLOG_PRIORITY})",
                     _by_priority(t for t in pending if t.priority == BACKLOG_PRIORITY)),
             Section("ready", "Ready", _by_priority(self._ledger.ready())),
             Section("in_flight", "In flight",

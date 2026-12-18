@@ -40,7 +40,7 @@ class SyncService:
         team = TeamResolver(config).resolve(project)
         AccessPolicy(project, team)  # a wrong clearance should surface here, not during a run
         artifacts = [artifact for renderer in self._renderers
-                     for artifact in renderer.plan(team, config, project, root, force=force)]
+                     for artifact in renderer.plan(team, project, root, force=force)]
         if not check:
             for artifact in artifacts:
                 if artifact.write is not None:

@@ -6,8 +6,9 @@ from typer.testing import CliRunner
 
 from servan.check import CheckService, check_tooling
 from servan.cli.app import app
-from servan.config import ConfigError, ConfigLoader
+from servan.config import ConfigError, ConfigLoader, StandardsLoader
 from servan.infrastructure import SubprocessRunner
+from servan.rendering.standards_renderer import render_standards_md
 
 STANDARD = """\
 schema = 1
@@ -55,6 +56,15 @@ def test_forbidden_literal_flagged_only_outside_excludes(cfg_dir, project):
     assert "print(" in findings[0].message
 
 
+def test_the_standards_md_that_sync_wrote_is_not_checked_against_itself(cfg_dir, project):
+    (cfg_dir / "standards" / "python.toml").write_text(
+        'schema = 1\n[forbidden]\nliterals = ["print("]\n')
+    standard = StandardsLoader(cfg_dir / "standards").load("python")
+    (project / "STANDARDS.md").write_text(render_standards_md(standard, ("python",)))
+    (project / "notes.md").write_text("call print(x) here\n")
+    assert [f.path.name for f in check(cfg_dir, project)] == ["notes.md"]
+
+
 def test_gitignored_files_are_not_checked(cfg_dir, project):
     SubprocessRunner().run("git", "init", cwd=project)
     (project / ".gitignore").write_text("generated/\n")
@@ -76,12 +86,28 @@ def test_tooling_presence_lockfile_and_linter_config(cfg_dir, project):
     assert check(cfg_dir, project) == []
 
 
-@pytest.mark.parametrize("name", [
-    "ruff.toml", ".ruff.toml", "ruff.config.js", ".ruffrc.json", "ruff.jsonc"])
-def test_usual_linter_config_names_count(tmp_path, name):
-    assert check_tooling(tmp_path, {"linter": "ruff"}) != []
+@pytest.mark.parametrize(("linter", "name"), [
+    ("ruff", "ruff.toml"), ("ruff", ".ruff.toml"), ("eslint", "eslint.config.js"),
+    ("eslint", ".eslintrc.json"), ("biome", "biome.jsonc"), ("mypy", "mypy.ini"),
+    ("flake8", ".flake8"), ("golangci", ".golangci.yml"), ("rubocop", ".rubocop.yaml")])
+def test_usual_linter_config_names_count(tmp_path, linter, name):
+    assert check_tooling(tmp_path, {"linter": linter}) != []
     (tmp_path / name).write_text("")
+    assert check_tooling(tmp_path, {"linter": linter}) == []
+
+
+@pytest.mark.parametrize("pyproject", ["# [tool.ruff] comes later\n", "[tool.ruff-extras]\n",
+                                       "not = toml = at all\n"])
+def test_only_a_real_pyproject_table_configures_a_linter(tmp_path, pyproject):
+    (tmp_path / "pyproject.toml").write_text(pyproject)
+    assert check_tooling(tmp_path, {"linter": "ruff"}) != []
+    (tmp_path / "pyproject.toml").write_text("[tool.ruff.lint]\nselect = []\n")
     assert check_tooling(tmp_path, {"linter": "ruff"}) == []
+
+
+def test_patterns_match_case_exactly_on_every_platform(cfg_dir, project):
+    (project / "src/pkg/config/legacy.PY").write_text("print('x')\n")
+    assert check(cfg_dir, project) == []
 
 
 def test_no_standards_configured_is_a_config_error(cfg_dir, project):

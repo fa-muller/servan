@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from pydantic import BaseModel, ConfigDict
 
+MAX_TREE_DEPTH = 3
+
 
 class GitStats(BaseModel):
     model_config = ConfigDict(frozen=True)
@@ -40,7 +42,7 @@ def render_markdown(report: SurveyReport, generated_at: str) -> str:
     lines = [f"# Survey inventory: {report.root}", "",
              f"_Generated: {generated_at}_", "",
              "Collected by `servan survey`, without a model. Run it again to refresh.", "",
-             "## File tree (depth ≤ 3)", ""]
+             f"## File tree (depth ≤ {MAX_TREE_DEPTH})", ""]
     lines += [f"- `{path}`" for path in report.file_tree]
     lines += ["", "## LOC by extension", "", "| extension | lines |", "|---|---|"]
     lines += [f"| {ext} | {count} |" for ext, count in report.loc_by_extension.items()]

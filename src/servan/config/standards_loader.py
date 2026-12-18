@@ -20,7 +20,7 @@ class StandardsLoader:
         return sorted(path.stem for path in self._dir.glob("*.toml"))
 
     def load_all(self, names: Sequence[str]) -> StandardsSet:
-        """Merge left to right, so a later standard overrides an earlier one."""
+        """Merge left to right, so a later standard overrides an earlier one, as in `extends`."""
         if not names:
             raise ConfigError("no standards named")
         return reduce(lambda base, top: top.merged_over(base), map(self.load, names))
@@ -45,6 +45,5 @@ class StandardsLoader:
                 "description": meta.get("description", ""), "sections": data})
         except ValidationError as exc:
             raise ConfigError(f"{path}: {first_error(exc)}") from exc
-        for parent in standard.extends:
-            standard = standard.merged_over(self._resolve(parent, (*chain, name)))
-        return standard
+        parents = [self._resolve(parent, (*chain, name)) for parent in standard.extends]
+        return reduce(lambda base, top: top.merged_over(base), [*parents, standard])

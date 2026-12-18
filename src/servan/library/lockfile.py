@@ -7,6 +7,7 @@ import pathlib
 
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
 
+from ..config.loader import first_error
 from ..errors import ConfigError
 from ..files import write_text
 
@@ -18,15 +19,26 @@ def content_hash(text: str) -> str:
 
 
 def folder_hash(folder: pathlib.Path) -> str:
-    """Hash of every relative path and its bytes, independent of listing order."""
+    """Hash of every relative path and its content, the same on every platform."""
+    files = {path.relative_to(folder).as_posix(): path
+             for path in folder.rglob("*") if path.is_file()}
     digest = hashlib.sha256()
-    for path in sorted(folder.rglob("*")):
-        if path.is_file():
-            digest.update(path.relative_to(folder).as_posix().encode())
-            digest.update(b"\0")
-            digest.update(path.read_bytes())
-            digest.update(b"\0")
+    # By the parts of the name, because paths themselves sort without case on Windows.
+    for rel in sorted(files, key=lambda name: name.split("/")):
+        digest.update(rel.encode())
+        digest.update(b"\0")
+        digest.update(_without_crlf(files[rel].read_bytes()))
+        digest.update(b"\0")
     return digest.hexdigest()
+
+
+def _without_crlf(content: bytes) -> bytes:
+    """Text as git stores it, so that a checkout with other line endings is not an edit."""
+    try:
+        content.decode()
+    except UnicodeDecodeError:
+        return content
+    return content if b"\0" in content else content.replace(b"\r\n", b"\n")
 
 
 class LockEntry(BaseModel):
@@ -52,7 +64,8 @@ class LibraryLock(BaseModel):
         try:
             return cls.model_validate_json(path.read_text(encoding="utf-8"))
         except ValidationError as exc:
-            raise ConfigError(f"invalid {path}: {exc}") from exc
+            raise ConfigError(f"{path}: {first_error(exc)}; delete the file and run "
+                              "`servan sync --force` to install again") from exc
 
     def save(self, root: pathlib.Path) -> None:
         payload = {"schema": self.version,

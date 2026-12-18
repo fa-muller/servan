@@ -3,8 +3,9 @@ import pytest
 from typer.testing import CliRunner
 
 from servan.cli.app import app
-from servan.config import ConfigError, ProjectConfig, StandardsLoader
+from servan.config import ConfigError, StandardsLoader
 from servan.rendering import SyncService
+from servan.rendering.standards_renderer import render_standards_md
 
 BASE = """\
 schema = 1
@@ -60,6 +61,21 @@ def test_project_list_merge_left_to_right(standards_dir):
     assert merged.sections["principles"]["rules"][0] == "fail loud"
 
 
+def test_extends_merges_like_the_project_list_and_the_child_wins(standards_dir):
+    for name in ("a", "b"):
+        (standards_dir / f"{name}.toml").write_text(
+            f'schema = 1\n[tooling]\nlinter = "from-{name}"\nlockfile = "{name}.lock"\n'
+            f'[layout]\nrules = ["rule of {name}"]\n')
+    (standards_dir / "child.toml").write_text(
+        'schema = 1\nextends = ["a", "b"]\n[tooling]\nlockfile = "child.lock"\n'
+        '[layout]\nrules = ["rule of child"]\n')
+    loader = StandardsLoader(standards_dir)
+    listed, extended = loader.load_all(["a", "b"]), loader.load("child")
+    assert listed.sections["tooling"]["linter"] == "from-b"
+    assert extended.sections["tooling"] == {"linter": "from-b", "lockfile": "child.lock"}
+    assert extended.sections["layout"]["rules"] == ["rule of a", "rule of b", "rule of child"]
+
+
 def test_cycle_detection(standards_dir):
     (standards_dir / "a.toml").write_text('schema = 1\nname = "a"\nextends = ["b"]\n')
     (standards_dir / "b.toml").write_text('schema = 1\nname = "b"\nextends = ["a"]\n')
@@ -72,10 +88,14 @@ def test_unknown_standard_names_the_fix(standards_dir):
         StandardsLoader(standards_dir).load("nope")
 
 
-def test_project_config_gains_standards():
-    cfg = ProjectConfig.model_validate({"standards": ["base", "python"]})
-    assert cfg.standards == ("base", "python")
-    assert ProjectConfig().standards == ()
+def test_each_list_is_rendered_under_its_field_name(standards_dir):
+    text = render_standards_md(StandardsLoader(standards_dir).load("python"), ("python",))
+    sections = dict(part.split("\n\n", 1) for part in text.split("\n## ")[1:])
+    assert sections["forbidden"] == (
+        "literals:\n- print(\n\nexclude_paths:\n- src/*/cli/*\n")
+    assert sections["testing"] == (
+        "style: pytest\nrequired_before_commit: true\n\n"
+        "rules:\n- acceptance criteria as test names\n- fixtures in conftest.py\n")
 
 
 def test_cli_list_and_show(standards_dir, tmp_path):
@@ -121,3 +141,21 @@ def test_no_standards_no_standards_md(cfg_dir, project):
     results = SyncService().sync(project)
     assert all(r.path.name != "STANDARDS.md" for r in results)
     assert not (project / "STANDARDS.md").exists()
+
+
+def test_sync_removes_its_standards_md_once_no_standards_are_set(cfg_dir, project):
+    (cfg_dir / "standards").mkdir()
+    (cfg_dir / "standards" / "base.toml").write_text(BASE)
+    (project / ".servan.toml").write_text('profile = "test"\nstandards = ["base"]\n')
+    SyncService().sync(project)
+    (project / ".servan.toml").write_text('profile = "test"\n')
+    drift = [r for r in SyncService().sync(project, check=True) if r.path.name == "STANDARDS.md"]
+    assert len(drift) == 1 and drift[0].changed and (project / "STANDARDS.md").exists()
+    SyncService().sync(project)
+    assert not (project / "STANDARDS.md").exists()
+
+
+def test_a_standards_md_servan_did_not_write_is_kept(cfg_dir, project):
+    (project / "STANDARDS.md").write_text("# Our own rules\n")
+    assert all(r.path.name != "STANDARDS.md" for r in SyncService().sync(project))
+    assert (project / "STANDARDS.md").read_text() == "# Our own rules\n"

@@ -7,9 +7,11 @@ import re
 import shutil
 import tomllib
 
+from ..config.loader import read_utf8
 from ..errors import ConfigError
 from ..files import write_text
 from ..logging_setup import get_logger
+from .layout import agent_file, skill_dir
 from .loader import LibraryLoader
 from .lockfile import LibraryLock, content_hash, folder_hash
 
@@ -54,8 +56,40 @@ def _set_team_list(text: str, key: str, values: list[str]) -> str:
     return text[:section.start()] + body + text[section.end():]
 
 
-def _team_values(text: str, key: str) -> list[str]:
-    return list(tomllib.loads(text).get("team", {}).get(key, []))
+def _team_values(path: pathlib.Path, text: str, key: str) -> list[str]:
+    try:
+        team = tomllib.loads(text).get("team", {})
+    except tomllib.TOMLDecodeError as exc:
+        raise ConfigError(f"invalid TOML in {path}: {exc}") from exc
+    values = team.get(key, []) if isinstance(team, dict) else None
+    if not isinstance(values, list):
+        raise ConfigError(f"{path}: [team] {key} has to be a list of names")
+    return [str(value) for value in values]
+
+
+def _write_team_list(path: pathlib.Path, text: str, key: str, values: list[str]) -> None:
+    """The edit works on the text to keep comments, so it is checked before it is written."""
+    updated = _set_team_list(text, key, values)
+    try:
+        written = tomllib.loads(updated).get("team", {}).get(key)
+    except (tomllib.TOMLDecodeError, AttributeError):
+        written = None
+    if written != values:
+        raise ConfigError(f"servan cannot edit [team] the way {path} is written; set "
+                          f"{key} = {json.dumps(values)} in a plain [team] table yourself")
+    write_text(path, updated)
+
+
+def _read(path: pathlib.Path) -> str:
+    return read_utf8(path).replace("\r\n", "\n") if path.exists() else ""
+
+
+def _single_name(name: str, kind: str) -> str:
+    """Names become file and folder names, so `../x` would leave the library."""
+    if name in ("", ".", "..") or {"/", "\\"} & set(name) or name != pathlib.PurePath(name).name:
+        raise ConfigError(f"'{name}' cannot be the name of a library {kind}; use one word "
+                          "without slashes")
+    return name
 
 
 class LibraryService:
@@ -72,29 +106,29 @@ class LibraryService:
                               f"agents: {', '.join(self._loader.agents()) or 'none'}; "
                               f"skills: {', '.join(self._loader.skills()) or 'none'}")
         path = root / ".servan.toml"
-        text = path.read_text(encoding="utf-8") if path.exists() else ""
-        values = _team_values(text, key)
+        text = _read(path)
+        values = _team_values(path, text, key)
         if name in values:
             return f"library item {name} already in [team] {key}"
-        write_text(path, _set_team_list(text, key, sorted([*values, name])))
+        _write_team_list(path, text, key, sorted([*values, name]))
         _log.info("added library item '%s' to [team] %s in %s", name, key, path)
         return f"added {name} to [team] {key}; `servan sync` installs it{hint}"
 
     def remove(self, root: pathlib.Path, name: str) -> str:
         path = root / ".servan.toml"
-        text = path.read_text(encoding="utf-8") if path.exists() else ""
-        key = next((k for k in ("extra_agents", "skills") if name in _team_values(text, k)),
-                   None)
+        text = _read(path)
+        key = next((k for k in ("extra_agents", "skills")
+                    if name in _team_values(path, text, k)), None)
         if key is None:
             raise ConfigError(f"library item '{name}' is not in [team] extra_agents or skills")
-        remaining = [value for value in _team_values(text, key) if value != name]
-        write_text(path, _set_team_list(text, key, remaining))
+        remaining = [value for value in _team_values(path, text, key) if value != name]
+        _write_team_list(path, text, key, remaining)
         note = self._uninstall(root, name, "agent" if key == "extra_agents" else "skill")
         _log.info("removed library item '%s' from %s (%s)", name, path, note)
         return f"removed {name} from [team] {key}; {note}"
 
     def new_agent(self, name: str) -> pathlib.Path:
-        path = self._loader.library_dir / "agents" / f"{name}.md"
+        path = self._loader.library_dir / "agents" / f"{_single_name(name, 'agent')}.md"
         if path.exists():
             raise ConfigError(f"library agent '{name}' already exists: {path}")
         write_text(path, AGENT_SKELETON.format(name=name))
@@ -102,7 +136,7 @@ class LibraryService:
         return path
 
     def new_skill(self, name: str) -> pathlib.Path:
-        path = self._loader.library_dir / "skills" / name / "SKILL.md"
+        path = self._loader.library_dir / "skills" / _single_name(name, "skill") / "SKILL.md"
         if path.exists():
             raise ConfigError(f"library skill '{name}' already exists: {path.parent}")
         write_text(path, SKILL_SKELETON.format(name=name))
@@ -110,9 +144,10 @@ class LibraryService:
         return path
 
     def import_claude(self, source: pathlib.Path) -> pathlib.Path:
+        source = source.resolve()  # `.` has no name of its own
         if not (source / "SKILL.md").is_file():
             raise ConfigError(f"no SKILL.md in {source}, so it is not a skill folder")
-        target = self._loader.library_dir / "skills" / source.name
+        target = self._loader.library_dir / "skills" / _single_name(source.name, "skill")
         if target.exists():
             raise ConfigError(
                 f"skill '{source.name}' already exists in the library: {target}")
@@ -127,20 +162,20 @@ class LibraryService:
         entry = lock.installs.pop(f"{kind}:{name}", None)
         if entry is None:
             return "no managed install found"
-        installed = (root / ".opencode/agent" / f"{name}.md" if kind == "agent"
-                     else root / ".opencode/skills" / name)
+        installed = agent_file(root, name) if kind == "agent" else skill_dir(root, name)
+        where = installed.parent.relative_to(root).as_posix()
         note = "install already gone"
         if kind == "agent" and installed.is_file():
             if content_hash(installed.read_text(encoding="utf-8")) == entry.sha256:
                 installed.unlink()
-                note = "deleted .opencode/agent install"
+                note = f"deleted {where} install"
             else:
-                note = "kept locally modified .opencode/agent copy"
+                note = f"kept locally modified {where} copy"
         elif kind == "skill" and installed.is_dir():
             if folder_hash(installed) == entry.sha256:
                 shutil.rmtree(installed)
-                note = "deleted .opencode/skills install"
+                note = f"deleted {where} install"
             else:
-                note = "kept locally modified .opencode/skills copy"
+                note = f"kept locally modified {where} copy"
         lock.save(root)
         return note

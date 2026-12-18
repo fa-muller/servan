@@ -7,12 +7,12 @@ import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
-from ..config.global_config import GlobalConfig
 from ..config.project_config import ProjectConfig
+from ..errors import ConfigError
 from ..files import write_text
 from ..team.resolver import Team
 
-_FRONTMATTER = re.compile(r"\A---\n.*?\n---\n", re.DOTALL)
+_FRONTMATTER = re.compile(r"\A---\n(?:.*?\n)?---[ \t]*(?:\n|\Z)", re.DOTALL)
 _MODEL_LINE = re.compile(r"(?m)^model:.*$")
 
 
@@ -36,8 +36,8 @@ class Renderer(abc.ABC):
     """
 
     @abc.abstractmethod
-    def plan(self, team: Team, config: GlobalConfig, project: ProjectConfig,
-             root: pathlib.Path, *, force: bool = False) -> list[Artifact]:
+    def plan(self, team: Team, project: ProjectConfig, root: pathlib.Path, *,
+             force: bool = False) -> list[Artifact]:
         """`force` also replaces library installs that were edited locally."""
 
 
@@ -52,9 +52,17 @@ def split_frontmatter(text: str) -> tuple[str, str]:
     return (text[:match.end()], text[match.end():]) if match else ("", text)
 
 
-def set_model(frontmatter: str, qualified_id: str) -> str:
-    return _MODEL_LINE.sub(lambda _: f"model: {qualified_id}", frontmatter)
-
-
-def has_model(frontmatter: str) -> bool:
-    return _MODEL_LINE.search(frontmatter) is not None
+def with_model(text: str, qualified_id: str, source: str) -> tuple[str, str]:
+    """The frontmatter with its `model:` line set or added, and the body after it."""
+    frontmatter, body = split_frontmatter(text)
+    line = f"model: {qualified_id}"
+    if not frontmatter:
+        if text.startswith("---"):
+            raise ConfigError(f"{source} opens its frontmatter with `---` and never closes it; "
+                              "add the closing line")
+        # OpenCode accepts a prompt without a head, but would run it with its default model.
+        return f"---\n{line}\n---\n", text
+    if _MODEL_LINE.search(frontmatter):
+        return _MODEL_LINE.sub(lambda _: line, frontmatter), body
+    head, closing, rest = frontmatter.rpartition("---")
+    return f"{head}{line}\n{closing}{rest}", body

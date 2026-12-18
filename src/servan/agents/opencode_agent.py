@@ -6,6 +6,7 @@ from pathlib import Path
 
 from ..abstractions import ProcessRunner
 from ..errors import ConfigError, MissingToolError, ProcessError
+from ..library.layout import agent_files
 from ..team.resolved_model import ResolvedModel
 from .base import AgentError, AgentReply, CodingAgent
 from .opencode_events import error_in, parse_events
@@ -34,11 +35,10 @@ class OpenCodeAgent(CodingAgent):
 
 
 def _has_role(cwd: Path, role: str) -> bool:
-    path = cwd / ".opencode/agent" / f"{role}.md"
-    if not path.exists():
-        return False
-    if _SUBAGENT.search(path.read_text(encoding="utf-8")):
-        # OpenCode would fall back to its default agent and only mention it on stderr.
-        raise ConfigError(f"{path.name} has `mode: subagent`, which cannot run on its own; "
-                          "change it to `mode: all`")
-    return True
+    paths = agent_files(cwd, role)
+    for path in paths:
+        if _SUBAGENT.search(path.read_text(encoding="utf-8")):
+            # OpenCode would fall back to its default agent and only mention it on stderr.
+            raise ConfigError(f"{path.name} has `mode: subagent`, which cannot run on its own; "
+                              "change it to `mode: all`")
+    return bool(paths)
