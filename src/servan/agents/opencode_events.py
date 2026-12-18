@@ -28,13 +28,25 @@ class _Tokens(_Line):
     input: int = 0
     output: int = 0
     reasoning: int = 0
+    total: int = 0
     cache: _Cache = _Cache()
 
 
-class _Part(_Line):
-    text: str = ""
+class Metered(_Line):
+    """What OpenCode has counted for a step, a message or a whole session."""
     tokens: _Tokens = _Tokens()
     cost: float = 0.0
+
+    @property
+    def usage(self) -> Usage:
+        # OpenCode reports cache reads and writes outside `input`, reasoning outside `output`.
+        tokens = self.tokens
+        return Usage(tokens.input + tokens.cache.write, tokens.output + tokens.reasoning,
+                     tokens.cache.read, self.cost)
+
+
+class _Part(Metered):
+    text: str = ""
 
 
 class _ErrorData(_Line):
@@ -61,10 +73,7 @@ def parse_events(output: str) -> AgentReply:
             case "text":
                 texts.append(event.part.text)
             case "step_finish":
-                tokens = event.part.tokens
-                usage += Usage(tokens.input + tokens.cache.write,
-                               tokens.output + tokens.reasoning, tokens.cache.read,
-                               event.part.cost)
+                usage += event.part.usage
             case "error":
                 raise AgentError(f"opencode reported an error: {_reason(event.error)}")
     return AgentReply("\n".join(texts).strip(), usage)

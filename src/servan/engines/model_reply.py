@@ -1,15 +1,16 @@
-"""Reads file changes out of a model's plain text answer and applies them."""
+"""Reads the edits out of a model's plain text answer and checks what they would save."""
 from __future__ import annotations
 
-import abc
 import ast
 import json
 import re
 import tomllib
 from collections.abc import Mapping
-from dataclasses import dataclass
 
 from ..context import ContextFile, definitions
+from .edit import Edit, EditError
+from .patch import Patch
+from .rewrite import Rewrite
 
 _HEAD = r"^[#*\s]*{}:?[*\s]*`?([^\s`*]+)`?[*\s]*?\n+"
 _REWRITE = re.compile(r"(?ms)" + _HEAD.format("FILE") + r"(`{3,})[^\n]*\n(.*?)\n?^\2\s*$")
@@ -17,48 +18,6 @@ _PATCH = re.compile(r"(?ms)" + _HEAD.format("EDIT") + r"(.*?)(?=^[#*\s]*(?:EDIT|
 _NAMED = re.compile(r"(?m)" + _HEAD.format("(?:FILE|EDIT)"))
 _HUNK = re.compile(r"(?ms)^<{5,} ?SEARCH\s*?\n(.*?)\n?^={5,}\s*?\n(.*?)\n?^>{5,} ?REPLACE")
 _FENCED = re.compile(r"(?ms)^(`{3,})[^\n]*\n(.*?)\n?^\1\s*$")
-
-
-class EditError(Exception):
-    """The answer cannot be applied. The message goes back to the model."""
-
-
-class ForbiddenPathError(EditError):
-    """The answer writes where the role may not."""
-
-    def __init__(self, path: str) -> None:
-        super().__init__(f"You may not change {path}. Solve the task in other files.")
-        self.path = path
-
-
-class Edit(abc.ABC):
-    path: str
-
-    @abc.abstractmethod
-    def apply(self, current: str | None) -> str:
-        """New content of the file, given its present content."""
-
-
-@dataclass(frozen=True, slots=True)
-class Rewrite(Edit):
-    path: str
-    content: str
-
-    def apply(self, current: str | None) -> str:
-        return self.content.rstrip("\n") + "\n"
-
-
-@dataclass(frozen=True, slots=True)
-class Patch(Edit):
-    path: str
-    hunks: tuple[tuple[str, str], ...]
-
-    def apply(self, current: str | None) -> str:
-        text = current or ""
-        for search, replace in self.hunks:
-            start, end = _locate(search, text, self.path)
-            text = text[:start] + replace + text[end:]
-        return text
 
 
 def parse_reply(reply: str, shown: tuple[ContextFile, ...]) -> list[Edit]:
@@ -120,22 +79,6 @@ def _unnamed_rewrite(reply: str, shown: tuple[ContextFile, ...]) -> Rewrite | No
         if names and names <= definitions(file.path, body):
             return Rewrite(file.path, body)
     return None
-
-
-def _locate(search: str, text: str, path: str) -> tuple[int, int]:
-    count = text.count(search)
-    if search.strip() and count == 1:
-        start = text.index(search)
-        return start, start + len(search)
-    if count > 1:
-        raise EditError(f"A SEARCH block for {path} matches {count} places. Include more lines.")
-    # Trailing blanks are the usual difference between what a model copies and the file.
-    pattern = r"[ \t]*\n".join(re.escape(line.rstrip()) for line in search.splitlines())
-    matches = list(re.finditer(pattern + r"[ \t]*", text)) if search.strip() else []
-    if len(matches) != 1:
-        raise EditError(f"A SEARCH block for {path} does not match the file. Copy the lines "
-                        "exactly as shown, or send the whole file with FILE.")
-    return matches[0].span()
 
 
 def _clean(path: str) -> str:

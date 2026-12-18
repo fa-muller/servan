@@ -8,7 +8,7 @@ from dataclasses import dataclass
 from ..abstractions import ProcessRunner
 from ..config.global_config import GlobalConfig
 from ..config.project_config import ProjectConfig
-from ..errors import ConfigError
+from ..errors import ConfigError, ProcessError
 from ..logging_setup import get_logger
 from ..team.resolved_model import ResolvedModel
 from ..team.resolver import TeamResolver
@@ -31,14 +31,16 @@ class CanaryReport:
 
 
 class CanaryRunner:
-    def __init__(self, config: GlobalConfig, trial: BeadTrial, runner: ProcessRunner) -> None:
+    def __init__(self, config: GlobalConfig, resolver: TeamResolver, trial: BeadTrial,
+                 runner: ProcessRunner) -> None:
         self._config = config
+        self._resolver = resolver
         self._trial = trial
         self._runner = runner
 
     def run(self, root: pathlib.Path, project: ProjectConfig,
             role: str, candidate_alias: str) -> CanaryReport:
-        team = TeamResolver(self._config).resolve(project)
+        team = self._resolver.resolve(project)
         incumbent = team.get(role)
         if incumbent is None:
             raise ConfigError(f"role '{role}' not in the profile, defined: {sorted(team)}")
@@ -72,9 +74,19 @@ class CanaryRunner:
             with tempfile.TemporaryDirectory(prefix="servan-canary-",
                                              ignore_cleanup_errors=True) as scratch:
                 self._runner.run("git", "worktree", "add", "--detach", scratch, "HEAD", cwd=root)
-                return self._trial.trial(pathlib.Path(scratch), bead, model, role, timeout)
-        finally:
-            self._runner.run("git", "worktree", "prune", "--expire", "now", cwd=root)
+                passed = self._trial.trial(pathlib.Path(scratch), bead, model, role, timeout)
+        except BaseException:
+            # What stopped the trial is what the user has to hear, not what prune says after it.
+            try:
+                self._prune(root)
+            except ProcessError as exc:
+                _log.warning("worktrees were not pruned: %s", exc)
+            raise
+        self._prune(root)
+        return passed
+
+    def _prune(self, root: pathlib.Path) -> None:
+        self._runner.run("git", "worktree", "prune", "--expire", "now", cwd=root)
 
 
 def _golden_beads(root: pathlib.Path) -> list[pathlib.Path]:

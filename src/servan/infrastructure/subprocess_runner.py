@@ -1,4 +1,4 @@
-"""Real implementations of the protocols in `abstractions`."""
+"""Runs external commands and waits for them."""
 from __future__ import annotations
 
 import os
@@ -6,10 +6,9 @@ import shutil
 import signal
 import subprocess
 import sys
-from datetime import UTC, datetime
 from pathlib import Path
 
-from .errors import MissingToolError, ProcessError
+from ..errors import MissingToolError, ProcessError
 
 # What cmd.exe expands, chains or redirects even inside an argument, and where it stops reading.
 _CMD_SPECIAL = frozenset('&|<>^%"\r\n')
@@ -71,8 +70,3 @@ def _kill_tree(process: subprocess.Popen[bytes]) -> None:
                        capture_output=True, check=False)
     else:
         os.killpg(process.pid, signal.SIGKILL)
-
-
-class SystemClock:
-    def now(self) -> datetime:
-        return datetime.now(UTC)

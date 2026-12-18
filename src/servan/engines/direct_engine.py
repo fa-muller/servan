@@ -26,14 +26,8 @@ from .direct_prompts import (
     system_text,
     task_text,
 )
-from .edits import (
-    Edit,
-    EditError,
-    ForbiddenPathError,
-    check_content,
-    check_interface,
-    parse_reply,
-)
+from .edit import Edit, EditError, ForbiddenPathError
+from .model_reply import check_content, check_interface, parse_reply
 from .role_models import RoleModels
 
 _log = get_logger("engines.direct")

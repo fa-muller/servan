@@ -1,4 +1,5 @@
 """Doubles for servan's own protocols."""
+import json
 from datetime import UTC, datetime
 
 from servan.ledger import TaskLedger
@@ -6,11 +7,17 @@ from servan.observability import SessionSource
 
 
 class FixedClock:
+    """Always the same moment. Sleeping is recorded and takes no time."""
+
     def __init__(self, moment=datetime(2026, 8, 7, 8, 57, tzinfo=UTC)):
         self._moment = moment
+        self.sleeps = []
 
     def now(self):
         return self._moment
+
+    def sleep(self, seconds):
+        self.sleeps.append(seconds)
 
 
 class RecordingRunner:
@@ -26,6 +33,33 @@ class RecordingRunner:
     @property
     def commands(self):
         return [argv for argv, _ in self.calls]
+
+
+class Replies:
+    """A runner that answers each command with the next reply, or raises it."""
+
+    def __init__(self, *replies):
+        self._replies = list(replies)
+        self.calls = []
+
+    def run(self, *argv, cwd=None, stdin="", timeout=None):
+        self.calls.append((argv, stdin))
+        reply = self._replies.pop(0)
+        if isinstance(reply, Exception):
+            raise reply
+        return reply
+
+
+def events(*texts, error=None):
+    """What `opencode run --format json` prints for an agent that says `texts`."""
+    step = {"type": "step_finish", "part": {"cost": 0.25, "tokens": {
+        "input": 300, "output": 5, "reasoning": 2, "cache": {"read": 600, "write": 10}}}}
+    lines = ["a plugin says hello"]
+    for text in texts:
+        lines += [json.dumps({"type": "text", "part": {"text": text}}), json.dumps(step)]
+    if error:
+        lines.append(json.dumps({"type": "error", "error": {"data": {"message": error}}}))
+    return "\n".join(lines)
 
 
 class FakeLedger(TaskLedger):

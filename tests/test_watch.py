@@ -5,7 +5,7 @@ import threading
 from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import pytest
-from fakes import FakeLedger, FakeSource
+from fakes import FakeLedger, FakeSource, FixedClock
 from typer.testing import CliRunner
 
 from servan.cli import app
@@ -40,11 +40,11 @@ class FakeControl(SessionControl):
         self.respawned.append((session, note))
 
 
-def _daemon(sessions, tasks=(CLAIMED,)):
+def _daemon(sessions, tasks=(CLAIMED,), clock=None, poll_seconds=0):
     source, ledger, control = FakeSource(sessions), FakeLedger(tasks), FakeControl()
     warden = ContextWarden(WardenSettings(soft=0.7, hard=0.85))
-    return WatchDaemon(source, warden, ledger, control, MetricsRegistry(),
-                       poll_seconds=0), source, ledger, control
+    return WatchDaemon(source, warden, ledger, control, MetricsRegistry(), clock or FixedClock(),
+                       poll_seconds=poll_seconds), source, ledger, control
 
 
 def test_checkpoint_annotates_the_claimed_bead():
@@ -109,6 +109,23 @@ def test_daemon_survives_a_blip_but_not_an_outage(monkeypatch):
     with pytest.raises(WatchError, match="down"):
         daemon.serve_forever()
     assert len(polls) == 2 + daemon_module.MAX_FAILED_POLLS
+
+
+def test_daemon_waits_after_every_poll_it_survives(monkeypatch):
+    clock = FixedClock()
+    daemon, source, *_ = _daemon([], clock=clock, poll_seconds=5)
+    outcomes = iter([[], WatchError("blip"), []])
+
+    def sessions():
+        outcome = next(outcomes, WatchError("down"))
+        if isinstance(outcome, WatchError):
+            raise outcome
+        return outcome
+
+    monkeypatch.setattr(source, "sessions", sessions)
+    with pytest.raises(WatchError, match="down"):
+        daemon.serve_forever()
+    assert clock.sleeps == [5] * (3 + daemon_module.MAX_FAILED_POLLS - 1)
 
 
 def test_warden_limits_must_be_ordered():

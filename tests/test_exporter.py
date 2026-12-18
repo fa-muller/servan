@@ -21,7 +21,7 @@ from servan.observability import (
     OpenCodeSessionSource,
     summarize,
 )
-from servan.observability.metrics import collect_samples, series
+from servan.observability.metrics_registry import collect_samples, series
 
 FIXTURES = Path(__file__).parent / "fixtures" / "opencode"
 MODELS = {"api/deepseek": ModelSpec(provider="deepseek", id="deepseek-v4-pro", ctx=131_072)}

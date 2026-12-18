@@ -9,10 +9,12 @@ from servan.engines import (
     Assignment,
     ConfiguredRoleModels,
     DirectEngine,
+    EditError,
+    Patch,
     RoleModel,
     RoleModels,
 )
-from servan.engines.edits import EditError, Patch, parse_reply
+from servan.engines.model_reply import parse_reply
 from servan.errors import ProcessError
 from servan.governance import AccessPolicy, AuditLog, Role
 from servan.llm import ChatModel, Completion, LlmError, Usage

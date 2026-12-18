@@ -13,9 +13,9 @@ from servan.canary.agent_trial import parse_bead
 from servan.canary.trial import BeadTrial
 from servan.cli.app import app
 from servan.config import GlobalConfig, ModelSpec, ProjectConfig, ProviderConfig
-from servan.config.project_config import RunConfig
+from servan.config.run_config import RunConfig
 from servan.errors import ConfigError, MissingToolError, ProcessError
-from servan.team import ResolvedModel
+from servan.team import ResolvedModel, TeamResolver
 
 
 def _config() -> GlobalConfig:
@@ -26,6 +26,11 @@ def _config() -> GlobalConfig:
                 "local/new": ModelSpec(provider="ollama", id="qwen3-coder:14b")},
         profiles={"test": {"orchestrator": "local/coder", "engineer": "local/coder"}},
     )
+
+
+def _canary(trial: BeadTrial, runner) -> CanaryRunner:
+    config = _config()
+    return CanaryRunner(config, TeamResolver(config), trial, runner)
 
 
 def _config_model() -> ResolvedModel:
@@ -66,7 +71,7 @@ def _beads(root: Path, names=("b1", "b2", "b3", "b4")) -> None:
 def test_pass_rates_and_worktree_isolation(tmp_path):
     _beads(tmp_path)
     runner = RecordingRunner()
-    report = CanaryRunner(_config(), FakeTrial({"qwen3-coder:14b"}), runner).run(
+    report = _canary(FakeTrial({"qwen3-coder:14b"}), runner).run(
         tmp_path, ProjectConfig(profile="test"), "engineer", "local/new")
     assert report.incumbent == "local/coder" and report.candidate == "local/new"
     assert report.incumbent_pass_rate == 1.0
@@ -83,7 +88,25 @@ def test_missing_opencode_stops_the_canary(tmp_path):
     _beads(tmp_path)
     runner = Failing("opencode", MissingToolError("`opencode` not found on PATH"))
     with pytest.raises(MissingToolError):
-        CanaryRunner(_config(), AgentTrial(OpenCodeAgent(runner), runner), runner).run(
+        _canary(AgentTrial(OpenCodeAgent(runner), runner), runner).run(
+            tmp_path, ProjectConfig(profile="test"), "engineer", "local/new")
+
+
+def test_failing_cleanup_does_not_hide_why_the_trial_stopped(tmp_path):
+    _beads(tmp_path, ("b1",))
+
+    class Stopped(BeadTrial):
+        def trial(self, worktree, bead, model, role, timeout) -> bool:
+            raise MissingToolError("`opencode` not found on PATH")
+
+    class NoPrune:
+        def run(self, *argv, **_):
+            if "prune" in argv:
+                raise ProcessError("prune failed")
+            return ""
+
+    with pytest.raises(MissingToolError, match="opencode"):
+        _canary(Stopped(), NoPrune()).run(
             tmp_path, ProjectConfig(profile="test"), "engineer", "local/new")
 
 
@@ -91,7 +114,7 @@ def test_incumbent_that_passes_nothing_proves_nothing(tmp_path):
     _beads(tmp_path)
     runner = Failing("sh", ProcessError("2 failed"))
     with pytest.raises(ConfigError, match="passes none of the golden beads"):
-        CanaryRunner(_config(), AgentTrial(OpenCodeAgent(runner), runner), runner).run(
+        _canary(AgentTrial(OpenCodeAgent(runner), runner), runner).run(
             tmp_path, ProjectConfig(profile="test"), "engineer", "local/new")
 
 
@@ -105,7 +128,7 @@ def test_agent_and_check_get_the_time_limit_of_the_project(tmp_path):
             return ""
 
     project = ProjectConfig(profile="test", run=RunConfig(timeout_minutes=2))
-    CanaryRunner(_config(), AgentTrial(OpenCodeAgent(Timed()), Timed()), RecordingRunner()).run(
+    _canary(AgentTrial(OpenCodeAgent(Timed()), Timed()), RecordingRunner()).run(
         tmp_path, project, "engineer", "local/new")
     assert limits == [("opencode", 120), ("sh", 120)] * 2
 
@@ -125,20 +148,20 @@ def test_golden_bead_frontmatter_names_the_check(tmp_path):
     bead.write_text("Add a button.\n")
     assert parse_bead(bead) == ("Add a button.", "uv run pytest -q")
     bead.write_text("---\ncheck: npm test\n")
-    with pytest.raises(ConfigError, match="unterminated"):
+    with pytest.raises(ConfigError, match="never closed"):
         parse_bead(bead)
 
 
 def test_unknown_candidate_alias_fails_loud(tmp_path):
     _beads(tmp_path)
     with pytest.raises(ConfigError, match="unknown model alias 'nope'"):
-        CanaryRunner(_config(), FakeTrial(set()), RecordingRunner()).run(
+        _canary(FakeTrial(set()), RecordingRunner()).run(
             tmp_path, ProjectConfig(profile="test"), "engineer", "nope")
 
 
 def test_missing_golden_beads_fail_loud(tmp_path):
     with pytest.raises(ConfigError, match="golden beads"):
-        CanaryRunner(_config(), FakeTrial(set()), RecordingRunner()).run(
+        _canary(FakeTrial(set()), RecordingRunner()).run(
             tmp_path, ProjectConfig(profile="test"), "engineer", "local/new")
 
 

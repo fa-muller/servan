@@ -2,41 +2,16 @@
 import json
 
 import pytest
+from fakes import Replies, events
 
 from servan.agents import AgentError, OpenCodeAgent
-from servan.config import ConfigError, ModelSpec, ProjectConfig, ProviderConfig
-from servan.council import AgentVoterBackend, CouncilError
+from servan.config import ConfigError, ModelSpec, ProviderConfig
 from servan.errors import ProcessError
-from servan.governance import AccessPolicy
 from servan.llm import Usage
 from servan.team import ResolvedModel
 
 MODEL = ResolvedModel.from_spec("a", ModelSpec(provider="opencode", id="m"),
                                 ProviderConfig(kind="builtin"))
-
-
-def events(*texts, error=None):
-    step = {"type": "step_finish", "part": {"cost": 0.25, "tokens": {
-        "input": 300, "output": 5, "reasoning": 2, "cache": {"read": 600, "write": 10}}}}
-    lines = ["a plugin says hello"]
-    for text in texts:
-        lines += [json.dumps({"type": "text", "part": {"text": text}}), json.dumps(step)]
-    if error:
-        lines.append(json.dumps({"type": "error", "error": {"data": {"message": error}}}))
-    return "\n".join(lines)
-
-
-class Replies:
-    def __init__(self, *replies):
-        self._replies = list(replies)
-        self.calls = []
-
-    def run(self, *argv, cwd=None, stdin="", timeout=None):
-        self.calls.append((argv, stdin))
-        reply = self._replies.pop(0)
-        if isinstance(reply, Exception):
-            raise reply
-        return reply
 
 
 def test_text_and_usage_are_collected(tmp_path):
@@ -53,9 +28,12 @@ def test_role_is_used_when_the_project_defines_it(tmp_path):
     role = tmp_path / ".opencode/agent/engineer.md"
     role.parent.mkdir(parents=True)
     role.write_text("---\nmode: all\n---\n")
-    runner = Replies(events("ok"))
+    runner = Replies(events("ok"), events("ok"))
     OpenCodeAgent(runner).work("x", tmp_path, MODEL, "engineer")
     assert runner.calls[0][0][-2:] == ("--agent", "engineer")
+    # Only the head decides. A prompt may talk about subagents.
+    role.write_text("---\nmode: all\n---\nNever set\nmode: subagent\nin an agent you start.\n")
+    OpenCodeAgent(runner).work("x", tmp_path, MODEL, "engineer")
     role.write_text("---\nmode: subagent\n---\n")
     with pytest.raises(ConfigError, match="mode: all"):
         OpenCodeAgent(runner).work("x", tmp_path, MODEL, "engineer")
@@ -82,16 +60,3 @@ def test_step_with_empty_fields_keeps_its_tokens(tmp_path):
         "input": 5, "output": 1, "reasoning": None, "cache": None}}}
     reply = OpenCodeAgent(Replies(json.dumps(step))).work("x", tmp_path, MODEL)
     assert reply.usage == Usage(5, 1, 0, 0.0)
-
-
-def test_agent_votes_get_a_second_chance():
-    vote = json.dumps({"agent": "someone", "lane": "x", "verdict": "approve", "blocking": False,
-                       "steelman_against": "none", "confidence": 0.5})
-    runner = Replies(events("I approve."), events(f"```json\n{vote}\n```"))
-    policy = AccessPolicy(ProjectConfig(), {})
-    parsed = AgentVoterBackend(OpenCodeAgent(runner), policy).vote(MODEL, "tester", "testability",
-                                                                   "spec", None)
-    assert parsed.agent == "tester" and parsed.verdict == "approve"
-    with pytest.raises(CouncilError):
-        AgentVoterBackend(OpenCodeAgent(Replies(events("no"), events("no"))), policy).vote(
-            MODEL, "tester", "testability", "spec", None)

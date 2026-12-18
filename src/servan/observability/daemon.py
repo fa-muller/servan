@@ -1,13 +1,14 @@
 """Polls agent sessions, publishes metrics and carries out the warden's decisions."""
 from __future__ import annotations
 
-import time
-
+from ..abstractions import Clock
 from ..errors import ServanError
-from ..ledger.base import TaskLedger, TaskRecord, TaskStatus
+from ..ledger.base import TaskLedger
+from ..ledger.task_record import TaskRecord, TaskStatus
 from ..logging_setup import get_logger
-from .base import SessionControl, SessionSource
-from .metrics import MetricsRegistry, collect_samples
+from .metrics_registry import MetricsRegistry, collect_samples
+from .session_control import SessionControl
+from .session_source import SessionSource
 from .warden import ContextWarden, WardenAction, WardenActionKind
 
 _log = get_logger("watch.daemon")
@@ -25,13 +26,14 @@ _REBOOT_NOTE = ("The previous session on this task was replaced ({reason}). "
 
 class WatchDaemon:
     def __init__(self, source: SessionSource, warden: ContextWarden, ledger: TaskLedger,
-                 control: SessionControl, metrics: MetricsRegistry,
+                 control: SessionControl, metrics: MetricsRegistry, clock: Clock,
                  poll_seconds: float = 5.0) -> None:
         self._source = source
         self._warden = warden
         self._ledger = ledger
         self._control = control
         self._metrics = metrics
+        self._clock = clock
         self._poll_seconds = poll_seconds
         self._checkpointed: set[str] = set()
 
@@ -64,7 +66,7 @@ class WatchDaemon:
                 _log.warning("poll failed (%d of %d): %s", failures, MAX_FAILED_POLLS, exc)
                 if failures == MAX_FAILED_POLLS:
                     raise
-            time.sleep(self._poll_seconds)
+            self._clock.sleep(self._poll_seconds)
 
     def _carry_out(self, action: WardenAction, bead: str) -> bool:
         session = action.session

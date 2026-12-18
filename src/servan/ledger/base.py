@@ -2,39 +2,14 @@
 from __future__ import annotations
 
 import abc
-from datetime import datetime
-from enum import StrEnum
-
-from pydantic import BaseModel, ConfigDict, JsonValue
 
 from ..errors import ServanError
+from .task_record import TaskRecord
 
 
 class LedgerError(ServanError):
     """The ledger backend is missing or refused a command."""
     exit_code = 2
-
-
-class TaskStatus(StrEnum):
-    OPEN = "open"
-    IN_PROGRESS = "in_progress"
-    BLOCKED = "blocked"
-    CLOSED = "closed"
-
-
-class TaskRecord(BaseModel):
-    model_config = ConfigDict(extra="ignore", frozen=True)
-
-    id: str
-    title: str = ""
-    description: str = ""
-    acceptance_criteria: str = ""
-    issue_type: str = "task"
-    labels: tuple[str, ...] = ()
-    metadata: dict[str, JsonValue] = {}
-    status: str = ""
-    priority: int | None = None
-    closed_at: datetime | None = None
 
 
 class TaskLedger(abc.ABC):

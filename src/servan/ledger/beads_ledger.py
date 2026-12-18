@@ -7,7 +7,8 @@ from pydantic import TypeAdapter, ValidationError
 
 from ..abstractions import ProcessRunner
 from ..errors import MissingToolError, ProcessError
-from .base import LedgerError, TaskLedger, TaskRecord
+from .base import LedgerError, TaskLedger
+from .task_record import TaskRecord
 
 _RECORDS = TypeAdapter(list[TaskRecord])
 

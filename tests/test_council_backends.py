@@ -2,10 +2,12 @@
 import json
 
 import pytest
-from fakes import FixedClock
+from fakes import FixedClock, Replies, events
 
-from servan.config import ModelSpec, ProviderConfig
+from servan.agents import OpenCodeAgent
+from servan.config import ModelSpec, ProjectConfig, ProviderConfig
 from servan.council import (
+    AgentVoterBackend,
     CouncilError,
     MeetingMinutes,
     MinutesWriter,
@@ -16,6 +18,7 @@ from servan.council import (
     http,
 )
 from servan.errors import ConfigError
+from servan.governance import AccessPolicy
 from servan.team import ResolvedModel
 
 OLLAMA = ProviderConfig(kind="openai-compatible", base_url="http://localhost:11434/v1")
@@ -28,6 +31,9 @@ VOTE_PAYLOAD = Vote(agent="SPOOFED", lane="spoofed", verdict="approve", blocking
 
 def _model(provider: ProviderConfig) -> ResolvedModel:
     return ResolvedModel.from_spec("alias/x", ModelSpec(provider="p", id="model-1"), provider)
+
+
+AGENT_MODEL = _model(ProviderConfig(kind="builtin"))
 
 
 def test_ollama_vote_uses_schema_and_forces_attribution(monkeypatch):
@@ -99,6 +105,19 @@ def test_openai_missing_key_env_fails_loud(monkeypatch):
     monkeypatch.delenv("SERVAN_TEST_KEY", raising=False)
     with pytest.raises(ConfigError, match="SERVAN_TEST_KEY"):
         OpenAICompatibleVoterBackend(API).vote(_model(API), "reviewer", "lane", "spec", None)
+
+
+def test_agent_votes_get_a_second_chance():
+    vote = json.dumps({"agent": "someone", "lane": "x", "verdict": "approve", "blocking": False,
+                       "steelman_against": "none", "confidence": 0.5})
+    runner = Replies(events("I approve."), events(f"```json\n{vote}\n```"))
+    policy = AccessPolicy(ProjectConfig(), {})
+    parsed = AgentVoterBackend(OpenCodeAgent(runner), policy).vote(
+        AGENT_MODEL, "tester", "testability", "spec", None)
+    assert parsed.agent == "tester" and parsed.verdict == "approve"
+    with pytest.raises(CouncilError):
+        AgentVoterBackend(OpenCodeAgent(Replies(events("no"), events("no"))), policy).vote(
+            AGENT_MODEL, "tester", "testability", "spec", None)
 
 
 def test_minutes_writer(tmp_path):
