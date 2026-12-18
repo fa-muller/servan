@@ -35,6 +35,7 @@ class Implementation:
                  policy: AccessPolicy, data: ConfidentialData, recorder: TaskRecorder,
                  before: Verdict, own_tests: frozenset[str], review: bool) -> None:
         self._task = task
+        self._public = data.for_the_record(task)
         self._check = check
         self._workspace = workspace
         self._engine = engine
@@ -92,10 +93,10 @@ class Implementation:
     def _finish(self, attempts: int) -> TaskResult:
         if self._with_review:
             self._review()
-        self._recorder.record(self._workspace, self._task, self._base.commit, self._proof,
+        self._recorder.record(self._workspace, self._public, self._base.commit, self._proof,
                               attempts, self._engine.model_name(self._task.role),
                               tuple(dict.fromkeys(self._judge.refused)), self._revised)
-        self._workspace.amend_since(self._base.commit, f"[{self._task.id}] {self._task.title}")
+        self._workspace.amend_since(self._base.commit, f"[{self._task.id}] {self._public.title}")
         return TaskResult(self._task, True, attempts, self._usage, self._proof)
 
     def _review(self) -> None:
@@ -146,7 +147,7 @@ class Implementation:
                 self._workspace.delete(rel)
             else:
                 self._workspace.write(rel, content)
-        self._workspace.commit(f"[{self._task.id}] Tests corrected: {self._task.title}")
+        self._workspace.commit(f"[{self._task.id}] Tests corrected: {self._public.title}")
         self._base = _State(self._workspace.head(), self._judge.verdict())
         self._workspace.reset(self._best.commit)
 

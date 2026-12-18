@@ -26,6 +26,7 @@ from .workspace import Workspace
 _log = get_logger("run.loop")
 
 TESTER_TRIES = 3
+SHOWN = 8
 
 
 class TaskLoop:
@@ -35,6 +36,13 @@ class TaskLoop:
         if not settings.check:
             raise ConfigError('set [run] check = "..." in .servan.toml: the command that has to '
                               "pass for a task to count as done")
+        exposed = data.exposed()
+        if exposed:
+            more = f" and {len(exposed) - SHOWN} more" if len(exposed) > SHOWN else ""
+            raise ConfigError(
+                f"{', '.join(exposed[:SHOWN])}{more} name people from the confidential files, and "
+                "roles without clearance read these files; remove the values or list the files "
+                "under [data] confidential in .servan.toml")
         self._engine = engine
         self._runner = runner
         self._settings = settings
@@ -99,7 +107,7 @@ class TaskLoop:
             elif judge.verdict().passed:
                 note = "The new tests already pass, so they do not test the task."
             else:
-                workspace.commit(f"[{task.id}] Tests: {task.title}")
+                workspace.commit(f"[{task.id}] Tests: {self._data.for_the_record(task).title}")
                 return usage
         _log.warning("%s: no failing test. %s", task.id, note)
         workspace.reset(start)

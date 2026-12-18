@@ -21,7 +21,7 @@ from servan.config import (
     ProviderConfig,
     Zone,
 )
-from servan.governance import AccessPolicy, AuditLog, Redactor, cells
+from servan.governance import AccessPolicy, AuditLog, Redactor, cells, column_values
 from servan.infrastructure import SubprocessRunner
 from servan.ledger import TaskRecord
 from servan.tasks import Task
@@ -253,6 +253,75 @@ def test_engine_with_a_shell_is_refused(tmp_path, project, servers):
     result = CliRunner().invoke(app, [*options, "run", "-p", str(project), "-f",
                                       str(task(tmp_path))])
     assert result.exit_code == 2 and "can read any file" in result.output
+
+
+def name_columns(project, *columns):
+    config = project / ".servan.toml"
+    config.write_text(config.read_text().replace(
+        "[data]\n", f"[data]\nidentifying = {json.dumps(columns)}\n"))
+
+
+def commit(project, files):
+    for rel, text in files.items():
+        (project / rel).parent.mkdir(exist_ok=True)
+        (project / rel).write_text(text, encoding="utf-8")
+    run = SubprocessRunner().run
+    run("git", "add", "-A", cwd=project)
+    run("git", "commit", "-m", "more files", cwd=project)
+
+
+def test_run_stops_when_a_committed_file_names_a_customer(tmp_path, project, servers):
+    """Such a file counts as public, so its words would go out unmasked."""
+    local, at_home = servers()
+    external, abroad = servers(file("report.py", CODE))
+    options = configure(tmp_path, project, local, external)
+    name_columns(project, "customer_id", "full_name", "email")
+    commit(project, {"notes/calls.md": "# Calls\n\nAsk Anna Zumstein about the invoice.\n",
+                     "test_ids.py": "KNOWN = 'C-1002'\nMAIL = 'b.oberholzer@example.org'\n"})
+    for role in (None, "data-engineer"):
+        result = CliRunner().invoke(app, [*options, "run", "-p", str(project), "-f",
+                                          str(task(tmp_path, role))])
+        assert result.exit_code == 2, result.output
+        assert "notes/calls.md:3, test_ids.py:1, test_ids.py:2" in result.output
+        assert not [secret for secret in SECRETS if secret in result.output]
+    assert at_home == abroad == []
+    assert not (project / ".servan/logs").exists()
+
+
+def test_run_goes_on_when_committed_files_share_only_ordinary_words(tmp_path, project, servers):
+    """A first name alone, a mail domain and a column nobody named are not a person."""
+    local, _ = servers()
+    external, abroad = servers(file("report.py", CODE))
+    options = configure(tmp_path, project, local, external)
+    name_columns(project, "customer_id", "full_name", "email")
+    commit(project, {"notes/calls.md": "Anna from example.org asked about CH9300762011623852957, "
+                                       "customer 1001.\n"})
+    result = CliRunner().invoke(app, [*options, "run", "-p", str(project), "-f",
+                                      str(task(tmp_path))])
+    assert result.exit_code != 2 and abroad, result.output
+
+
+def test_task_that_names_a_customer_is_recorded_without_the_name(tmp_path, project, servers):
+    """The cleared role reads the task as written. The wiki page and the commits are for all."""
+    local, at_home = servers(file("report.py", CODE.replace("list(csv.DictReader(handle))", "[]")))
+    options = configure(tmp_path, project, local, "https://api.example.com/v1")
+    request = tmp_path / "t1.md"
+    request.write_text("---\nrole: data-engineer\n---\n# Hide Anna Zumstein\n\n"
+                       "load(path) leaves out C-1001, who asked to be forgotten.\n")
+    result = CliRunner().invoke(app, [*options, "run", "-p", str(project), "-f", str(request)])
+    assert result.exit_code == 0, result.output
+    assert "Hide Anna Zumstein" in at_home[0] and "leaves out C-1001" in at_home[0]
+    page = (project / "wiki/tasks/t1.md").read_text(encoding="utf-8")
+    assert "leaves out [confidential], who asked" in page
+    history = SubprocessRunner().run("git", "log", "-p", "--all", cwd=project)
+    assert "t1.md" in history and not [secret for secret in SECRETS if secret in history]
+
+
+def test_only_files_with_columns_have_values_of_named_columns():
+    assert list(column_values("data/c.csv", CUSTOMERS, ("full_name",))) == [
+        "Anna Zumstein", "Beat Oberholzer"]
+    assert list(column_values("data/notes.txt", "see below, as agreed\n", ("full_name",))) == []
+    assert list(column_values("data/c.csv", CUSTOMERS, ())) == []
 
 
 @pytest.fixture

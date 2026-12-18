@@ -24,7 +24,8 @@ prompt can only ask for:
 | Confidential files only reach cleared roles | Others work in a copy of the project without these files, and their requests do not mention them |
 | Cleared roles need a model in your own network | A role cleared for confidential data whose provider is external is a configuration error, and nothing starts |
 | Values do not leak through test output | Names, addresses and ids from confidential files are masked in every request to a role without clearance |
-| Values do not leak into the code | A change that contains them is undone and logged |
+| Values do not leak into the code | A change that contains them is undone and logged. Task records and commit titles are masked |
+| Committed files do not give people away | `servan run` stops and lists the places where a file every role may read contains a full name, an e-mail address, a phone number or an id from the columns you named |
 | Each role writes only where it may | Anything else is undone; existing tests and the rules themselves are always off limits |
 | An agent cannot declare itself done | A test has to fail before the work and pass after it |
 | You can prove it | `sent.jsonl` lists each request with its files, model and location, `refused.jsonl` each refused write |
@@ -289,8 +290,10 @@ failure has its own exit code, so the commands work in CI.
   for models you do not trust.
 - Masking works on text files. Values inside PDFs, images, spreadsheets or databases are not
   known to servan. The files themselves are still withheld.
-- Words in the project's other files count as public and are not masked, so a customer's name in a
-  committed file can reach a cloud model. The spec a council votes on is the one exception.
+- Words in the project's other files count as public and are not masked. `servan run` stops for a
+  full name, an e-mail address, a phone number or an id from an `identifying` column in such a
+  file. It does not stop for a single word, such as a surname alone, for a postal address, or when
+  you named no columns. The spec a council votes on never counts as public.
 - The rules hold for `servan run` and `servan council`. `servan canary` and an interactive OpenCode
   session in the same folder are not bound by them.
 - `run` works on one task at a time.
