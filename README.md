@@ -224,7 +224,7 @@ sequenceDiagram
 ## Install
 
 ```bash
-git clone https://github.com/fablukm/servan.git && cd servan
+git clone https://github.com/fa-muller/servan.git && cd servan
 uv tool install .
 mkdir -p ~/.config/servan
 cp -r examples/config/*.toml examples/standards examples/library ~/.config/servan/
@@ -280,9 +280,6 @@ failure has its own exit code, so the commands work in CI.
 - The rules hold for `servan run` and `servan council`. `servan canary` and an interactive OpenCode
   session in the same folder are not bound by them.
 - `run` works on one task at a time.
-
-Planned next: labels for more than two levels of confidentiality, tasks in parallel, and a container
-for running the checks.
 
 ## Development
 
